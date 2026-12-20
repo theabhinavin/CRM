@@ -862,7 +862,7 @@ async function startServer() {
       return res.json({ call: newCall, analysis: result });
     } catch (err: any) {
       return res.status(502).json({
-        error: err?.message || 'Unable to analyze call audio. Check Gemini API secret configuration.',
+        error: err?.message || 'Unable to analyze call audio. Check the AI service configuration.',
       });
     }
   });
@@ -887,7 +887,7 @@ async function startServer() {
       res.json(result);
     } catch (err: any) {
       res.status(502).json({
-        error: err?.message || 'Spartan AI could not complete the request. Verify GEMINI_API_KEY in Secrets.',
+        error: err?.message || 'Spartan AI could not complete the request. Check the AI service configuration.',
       });
     }
   });
