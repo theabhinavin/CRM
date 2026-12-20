@@ -605,7 +605,7 @@ export const CallIntelligenceView: React.FC<CallIntelligenceProps> = ({
               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 p-4 text-center">
                 <FileAudio className="h-6 w-6 text-slate-400 mx-auto mb-1.5" />
                 <div className="font-medium text-slate-700">Upload Call Recording Audio (MP3 / WAV / WebM)</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">Processed via server-side Gemini audio transcription</div>
+                <div className="text-[11px] text-slate-500 mt-0.5">Audio is transcribed and analyzed securely by the CRM</div>
                 <label className="inline-flex h-8 mt-2.5 cursor-pointer items-center gap-1.5 rounded border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-100">
                   <Upload className="h-3.5 w-3.5" />
                   {audioFile ? audioFile.name : 'Choose Audio File'}
