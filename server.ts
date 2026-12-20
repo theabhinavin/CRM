@@ -41,7 +41,7 @@ async function startServer() {
 
   // --- Bootstrap / Full State ---
   app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', hasGeminiKey: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({ status: 'ok', hasAiProviderKey: Boolean(process.env.GEMINI_API_KEY) });
   });
 
   app.get('/api/bootstrap', (req, res) => {
@@ -50,7 +50,7 @@ async function startServer() {
       ...db,
       metrics: calculateDashboardMetrics(db),
       agentPerformance: computeAgentPerformance(db),
-      hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
+      hasAiProviderKey: Boolean(process.env.GEMINI_API_KEY),
     });
   });
 
