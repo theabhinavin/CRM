@@ -10,7 +10,7 @@ import { appendAudit, genId, saveDb } from './store.ts';
 function getClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in server environment secrets.');
+    throw new Error('The AI provider API key is not configured in server environment secrets.');
   }
   return new GoogleGenAI({
     apiKey,
