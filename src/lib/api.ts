@@ -24,7 +24,7 @@ export interface BootstrapPayload extends CrmDatabase {
     followUpDisciplinePct: number;
     visitsThisMonth: number;
   }[];
-  hasGeminiKey: boolean;
+  hasAiProviderKey: boolean;
 }
 
 export interface ApiContext {
