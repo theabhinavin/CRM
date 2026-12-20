@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { RefreshCw, X } from 'lucide-react';
 import type { Order, OrderStage, PaymentSyncStatus } from '../types';
 import { api, type ApiContext, type BootstrapPayload } from '../lib/api';
-import { formatInr } from '../lib/crmLogic';
+import { canAccessModule, formatInr, getOrderDivision } from '../lib/crmLogic';
 
 interface OrdersViewProps {
   data: BootstrapPayload;
@@ -18,6 +18,33 @@ const STAGES: OrderStage[] = [
   'Installation',
   'Completed',
 ];
+
+const milestones = ['Site Survey', 'Material Dispatch', 'Installation (4–5 mo)', 'PWD Approval', 'Handover & AMC'];
+
+function FireLiftProgress({ order, editable }: { order: Order; editable: boolean }) {
+  const key = 'spartan.stage.' + order.id;
+  const initial = order.stage === 'Completed' ? 4 : order.stage === 'Installation' ? 2 :
+    ['Dispatch', 'Delivery'].includes(order.stage) ? 1 : 0;
+  const [step, setStep] = useState(() => Number(localStorage.getItem(key) ?? initial));
+  const [toast, setToast] = useState('');
+  React.useEffect(() => {
+    const timer = setTimeout(() => setToast(''), 2200);
+    return () => clearTimeout(timer);
+  }, [toast]);
+
+  return <div className="p-3">
+    <div className="flex gap-1">
+      {milestones.map((label, i) => <button key={label} disabled={!editable} aria-current={step === i ? 'step' : undefined}
+        className={`flex-1 rounded border-t-4 py-2 text-xs font-semibold ${i === step ? 'border-[#C8102E] bg-red-50' : i < step ? 'border-emerald-500' : 'border-slate-200 text-slate-500'}`}
+        onClick={() => {
+          localStorage.setItem(key, String(i));
+          setStep(i);
+          setToast('Stage updated · ' + label);
+        }}>{i + 1}. {label}</button>)}
+    </div>
+    {toast && <div role="status" className="fixed bottom-5 right-5 z-50 rounded bg-slate-900 px-4 py-3 text-white">{toast}</div>}
+  </div>;
+}
 
 export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) => {
   const [stageFilter, setStageFilter] = useState('All');
@@ -38,6 +65,26 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
   const [tallyMsg, setTallyMsg] = useState('');
   const [tallyErr, setTallyErr] = useState('');
 
+  const editable = canAccessModule(data.roles, ctx.role, 'orders', 'edit');
+  const [syncing, setSyncing] = useState(false);
+  async function simulate(order: Order, status: PaymentSyncStatus) {
+    const due = Math.max(0, order.totalValueInr - order.paidAmountInr);
+    const amount = status === 'Paid' ? due : status === 'Partial' ? Math.floor(due / 2) : 0;
+    setSyncing(true);
+    try {
+      const result = await api.syncTallyPayment({
+        orderId: order.id, ledgerName: order.customerName, voucherNumber: 'DEMO-' + Date.now(),
+        amountInr: amount, paymentStatus: status, notes: 'Simulated Tally payment',
+      }, ctx);
+      setTallyMsg(result.notification.message);
+      await onRefresh();
+    } catch {
+      setTallyMsg('Payment update failed. Please retry.');
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   const filtered = data.orders.filter((o) => stageFilter === 'All' || o.stage === stageFilter);
   const tallyLogs = data.tallySyncLogs ?? [];
 
@@ -54,6 +101,15 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
       { paymentAmountInr: Number(payAmount), paymentMode: payMode, paymentRef: payRef },
       ctx
     );
+    const receipt = {
+      id: 'receipt-' + Date.now(), timestamp: new Date().toISOString(), read: false,
+      recipientAgentId: paymentOrder.assignedAgentId, module: 'orders', severity: 'info',
+      title: 'Payment received · ' + paymentOrder.customerName,
+      message: paymentOrder.orderNumber + ' · Received ' + formatInr(Number(payAmount)) +
+        ' · Pending ' + formatInr(Math.max(0, paymentOrder.totalValueInr - paymentOrder.paidAmountInr - Number(payAmount))),
+    };
+    const receipts = data.notifications.filter(n => n.id.startsWith('receipt-'));
+    sessionStorage.setItem('spartan.receipts', JSON.stringify([receipt, ...receipts].slice(0, 20)));
     setPaymentOrder(null);
     setPayAmount('');
     setPayRef('');
@@ -166,7 +222,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                 <th className="py-3 px-3">Customer & Site</th>
                 <th className="py-3 px-3">Machinery</th>
                 <th className="py-3 px-3">Lifecycle Stage</th>
-                <th className="py-3 px-3">Tally Status</th>
+                <th className="py-3 px-3">Tally Sync Status</th>
                 <th className="py-3 px-3 text-right">Total Value</th>
                 <th className="py-3 px-3 text-right">Pending</th>
                 <th className="py-3 px-4 text-right">Payment</th>
@@ -178,7 +234,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                 const payStatus: PaymentSyncStatus =
                   ord.paymentStatus ?? (pending === 0 ? 'Paid' : 'Pending');
                 return (
-                  <tr key={ord.id} className="hover:bg-slate-50/70">
+                  <React.Fragment key={ord.id}>
+                  <tr className="hover:bg-slate-50/70">
                     <td className="py-3 px-4">
                       <div className="font-mono font-semibold text-slate-900">{ord.orderNumber}</div>
                       <div className="font-mono text-[11px] text-slate-500">{ord.poNumber} · {ord.orderDate}</div>
@@ -210,8 +267,16 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                             : 'text-amber-700'
                         }`}
                       >
-                        {payStatus}
+                        {payStatus === 'Overdue' ? 'Overdue' : payStatus === 'Pending' ? 'Pending in Tally' : 'Synced · ' + payStatus}
                       </div>
+                      {editable && pending > 0 && <details className="my-1 text-[11px]">
+                        <summary className="cursor-pointer text-slate-600">Simulate Tally Payment Update (Demo)</summary>
+                        <div className="flex gap-1 py-1">
+                          {(['Paid', 'Partial', 'Overdue'] as const).map(status =>
+                            <button key={status} disabled={syncing || (status === 'Partial' && pending < 2)}
+                              onClick={() => simulate(ord, status)} className="rounded border px-2 py-1 hover:bg-slate-100">{status}</button>)}
+                        </div>
+                      </details>}
                       {ord.tallyVoucherNo && (
                         <div className="font-mono text-[10px] text-slate-400">{ord.tallyVoucherNo}</div>
                       )}
@@ -239,6 +304,9 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                       )}
                     </td>
                   </tr>
+                  {getOrderDivision(ord, data.products) === 'Fire Evacuation Lifts' &&
+                    <tr><td colSpan={8}><FireLiftProgress order={ord} editable={editable} /></td></tr>}
+                  </React.Fragment>
                 );
               })}
             </tbody>
@@ -336,6 +404,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                     className="h-9 w-full rounded-md border border-slate-300 bg-white px-2.5"
                   >
                     <option value="Paid">Paid</option>
+                    <option value="Partial">Partial</option>
                     <option value="Pending">Pending</option>
                     <option value="Overdue">Overdue</option>
                   </select>

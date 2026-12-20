@@ -31,11 +31,30 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [city, setCity] = useState('Mumbai');
-  const [branchId, setBranchId] = useState('b-mum');
+  const actorBranch = data.employees.find(e => e.id === ctx.actorId)?.branchId ?? 'b-mum';
+  const [branchId, setBranchId] = useState(actorBranch);
+  function account(name: string, branch = actorBranch) {
+    const normalized = name.toLowerCase().replace(/[. ]/g, '');
+    const owners: [RegExp, string][] = [
+      [/^(l&t|larsen)/, 'emp-amit'], [/^tata/, 'emp-priya'],
+      [/^kalpataru/, 'emp-rohan'], [/^jkumar/, 'emp-amit'],
+    ];
+    const ownerId = owners.find(([pattern]) => pattern.test(normalized))?.[1];
+    const owner = data.employees.find(e => e.id === ownerId);
+    if (!owner) return null;
+    const city = data.branches.find(b => b.id === owner.branchId)?.city;
+    const blocked = branch !== owner.branchId ||
+      (ctx.role === 'sales_executive' && actorBranch !== owner.branchId);
+    return { blocked, banner: <div className="my-1 rounded bg-amber-50 px-2 py-1 text-xs text-amber-900">
+      🔒 HQ Account Locked · {owner.name} · {city}
+      {blocked && <p>Please coordinate with the account owner before contacting this client.</p>}
+    </div> };
+  }
   const [source, setSource] = useState<LeadSource>('Website');
   const [temperature, setTemperature] = useState<LeadTemp>('Hot');
-  const [productId, setProductId] = useState('p-spm100v');
-  const [estimatedValueInr, setEstimatedValueInr] = useState('1850000');
+  const initialProduct = data.products.find(p => p.id === 'p-spm100v') ?? data.products[0];
+  const [productId, setProductId] = useState(initialProduct?.id ?? '');
+  const [estimatedValueInr, setEstimatedValueInr] = useState(String(initialProduct?.basePriceInr ?? 0));
   const [requirementSummary, setRequirementSummary] = useState('');
   const [division, setDivision] = useState<DivisionKey>(
     activeDivision === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery'
@@ -82,6 +101,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
   const activeLead = selectedLead ? data.leads.find((l) => l.id === selectedLead.id) ?? null : null;
 
   async function submitLead(allowDuplicate = false) {
+    if (account(companyName, branchId)?.blocked) return;
     setFormError('');
     if (!companyName.trim() || !contactName.trim() || !phone.trim()) {
       setFormError('Company name, contact person, and phone number are required.');
@@ -169,11 +189,11 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
     ['sales_executive', 'sales_manager', 'branch_manager'].includes(e.role)
   );
 
-  const quarantinedList = ((allData ?? data).quarantinedLeads ?? []).filter((q) => q.status === 'Quarantined');
+  const quarantinedList = ((allData ?? data).quarantinedLeads ?? []).filter((q) => q.status === 'Quarantined' && (activeDivision === 'All Divisions' || q.divisionGuess === activeDivision));
 
   async function handleScreenSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!imCompany.trim() || !imMsg.trim()) return;
+    if (account(imCompany)?.blocked || !imCompany.trim() || !imMsg.trim()) return;
     const res = await api.screenIndiaMartLead(
       { companyName: imCompany, contactName: imContact, phone: imPhone, city: imCity, message: imMsg },
       ctx
@@ -241,7 +261,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
           onClick={() => setActiveTab('quarantine')}
           className={`px-3.5 py-1.5 rounded font-medium ${activeTab === 'quarantine' ? 'bg-[#C8102E] text-white' : 'text-slate-600 hover:text-slate-900'}`}
         >
-          IndiaMART Junk Quarantine ({quarantinedList.length})
+          IndiaMART Pre-Screening (Junk Filter) ({quarantinedList.length})
         </button>
       </div>
 
@@ -266,31 +286,41 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                     </div>
                     <p className="text-slate-700 italic">&ldquo;{entry.message}&rdquo;</p>
                     <div className="text-[11px] text-[#C8102E] font-medium">
-                      Blocked ({entry.confidenceScore}% junk confidence): {entry.flagReason}
+                      {account(entry.companyName)?.banner}
+                      {entry.confidenceScore >= 80 ? 'Likely Junk' : 'Needs Review'} · {entry.flagReason}
                     </div>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     <button
                       type="button"
+                      disabled={account(entry.companyName)?.blocked}
                       onClick={async () => {
-                        await api.promoteQuarantinedLead(entry.id, ctx);
+                        if (entry.id.startsWith('sample-')) {
+                          await api.createLead({
+                            companyName: entry.companyName, contactName: entry.contactName,
+                            phone: entry.phone, city: entry.city, branchId: actorBranch,
+                            source: 'IndiaMART', division: entry.divisionGuess, productIds: [],
+                            requirementSummary: entry.message, temperature: 'Warm', priority: 'Normal',
+                          }, ctx);
+                        } else await api.promoteQuarantinedLead(entry.id, ctx);
                         await onRefresh();
                       }}
                       className="inline-flex h-8 items-center gap-1 rounded border border-emerald-700 bg-white px-3 text-[11px] font-medium text-emerald-800 hover:bg-emerald-50"
                     >
                       <Check className="h-3.5 w-3.5" />
-                      Approve to Pipeline
+                      Move to Pipeline
                     </button>
                     <button
                       type="button"
                       onClick={async () => {
-                        await api.discardQuarantinedLead(entry.id, ctx);
+                        if (entry.id.startsWith('sample-')) localStorage.setItem('spartan.' + entry.id, 'dismissed');
+                        else await api.discardQuarantinedLead(entry.id, ctx);
                         await onRefresh();
                       }}
                       className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-3 text-[11px] font-medium text-slate-600 hover:bg-red-50 hover:text-red-700"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      Discard
+                      Dismiss as Junk
                     </button>
                   </div>
                 </div>
@@ -374,6 +404,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                             {lead.companyName}
                           </div>
                           <div className="text-[11px] text-slate-500 mt-0.5">
+                            {account(lead.companyName)?.banner}
                             {lead.contactName} · <span className="font-mono tabular-nums">{lead.phone}</span>
                           </div>
                         </button>
@@ -437,7 +468,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                         </button>
                         <button
                           type="button"
-                          onClick={() => onStartQuote(lead)}
+                          onClick={() => account(lead.companyName)?.blocked ? setSelectedLead(lead) : onStartQuote(lead)}
                           className="text-xs font-medium text-[#C8102E] hover:underline"
                         >
                           Quote
@@ -525,6 +556,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
               )}
               <div className="grid grid-cols-2 gap-3">
                 <div>
+                  {account(imCompany)?.banner}
                   <label className="block font-medium text-slate-700 mb-1" htmlFor="im-comp">Company / Sender *</label>
                   <input id="im-comp" value={imCompany} onChange={(e) => setImCompany(e.target.value)} placeholder="e.g. K Raheja Corp" className="h-9 w-full rounded-md border border-slate-300 px-3" />
                 </div>
@@ -589,6 +621,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                 <div>
                   <label className="block font-medium text-slate-700 mb-1" htmlFor="lead-company">Company Name *</label>
                   <input id="lead-company" value={companyName} onChange={(e) => setCompanyName(e.target.value)} className="h-9 w-full rounded-md border border-slate-300 px-3" placeholder="e.g. Tata Projects Ltd." />
+                  {account(companyName, branchId)?.banner}
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1" htmlFor="lead-contact">Contact Person *</label>
@@ -638,7 +671,10 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                     onChange={(e) => {
                       setProductId(e.target.value);
                       const prod = data.products.find((p) => p.id === e.target.value);
-                      if (prod) setEstimatedValueInr(String(prod.basePriceInr));
+                      if (prod) {
+                        setEstimatedValueInr(String(prod.basePriceInr));
+                        setDivision(prod.category === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery');
+                      }
                     }}
                     className="h-9 w-full rounded-md border border-slate-300 px-2.5 bg-white"
                   >
@@ -660,7 +696,13 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                       <button
                         key={div}
                         type="button"
-                        onClick={() => setDivision(div)}
+                        disabled={activeDivision !== 'All Divisions' && div !== activeDivision}
+                        onClick={() => {
+                          setDivision(div);
+                          const product = data.products.find(p => (p.category === 'Fire Evacuation Lifts') === (div === 'Fire Evacuation Lifts'));
+                          setProductId(product?.id ?? '');
+                          setEstimatedValueInr(String(product?.basePriceInr ?? 0));
+                        }}
                         className={`px-2.5 py-1 font-medium ${division === div ? 'bg-slate-900 text-white' : 'bg-white text-slate-600'}`}
                       >
                         {div === 'Fire Evacuation Lifts' ? 'Fire Lift' : 'Construction'}
@@ -705,7 +747,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
               <button type="button" onClick={() => setShowCreate(false)} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700 hover:bg-slate-50">
                 Cancel
               </button>
-              <button type="button" disabled={saving} onClick={() => submitLead(false)} className="h-9 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26] disabled:opacity-60">
+              <button type="button" disabled={saving || account(companyName, branchId)?.blocked} onClick={() => submitLead(false)} className="h-9 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26] disabled:opacity-60">
                 {saving ? 'Saving...' : 'Save Lead'}
               </button>
             </div>
@@ -720,6 +762,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
             <div className="flex items-start justify-between border-b border-slate-200 px-5 py-4">
               <div>
                 <h2 className="text-lg font-semibold text-slate-900">{activeLead.companyName}</h2>
+                {account(activeLead.companyName)?.banner}
                 <div className="text-xs text-slate-500 mt-0.5">
                   {activeLead.contactName} · <span className="font-mono">{activeLead.phone}</span> · {activeLead.source}
                 </div>
@@ -728,7 +771,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="flex-1 overflow-y-auto p-5 space-y-5 text-xs">
+            <div inert={account(activeLead.companyName)?.blocked} className="flex-1 overflow-y-auto p-5 space-y-5 text-xs inert:opacity-60">
               <div className="grid grid-cols-2 gap-3 pb-4 border-b border-slate-200">
                 <div>
                   <span className="text-slate-500">Estimated Value</span>

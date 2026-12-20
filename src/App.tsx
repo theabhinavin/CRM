@@ -1,3 +1,4 @@
+import { withDemoData } from './lib/demo';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
@@ -103,7 +104,10 @@ export default function App() {
   const fetchBootstrap = useCallback(async () => {
     try {
       const payload = await api.bootstrap();
-      setData(payload);
+      const demo = withDemoData(payload);
+      const receipts = JSON.parse(sessionStorage.getItem('spartan.receipts') ?? '[]');
+      demo.notifications = [...receipts, ...demo.notifications].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+      setData(demo);
       setLoadErr('');
     } catch (err: any) {
       setLoadErr(err.message || 'Failed to load Spartan CRM data.');
@@ -131,7 +135,8 @@ export default function App() {
   }
 
   const isExecRole = roleKey === 'super_admin' || roleKey === 'management';
-  const effectiveDivision: DivisionFilter = isExecRole ? divisionFilter : divisionFilter;
+  const effectiveDivision: DivisionFilter = !isExecRole && divisionFilter === 'All Divisions'
+    ? activeEmployee?.division ?? 'Construction Machinery' : divisionFilter;
 
   const scopedData = useMemo<BootstrapPayload | null>(() => {
     if (!data) return null;
@@ -152,6 +157,7 @@ export default function App() {
       quotations,
       orders,
       machines,
+      tallySyncLogs: data.tallySyncLogs?.filter(log => orders.some(o => o.id === log.orderId)),
     };
     return {
       ...nextDb,
@@ -292,7 +298,7 @@ export default function App() {
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar — 3 clean zones */}
-        <header className="sticky top-0 z-30 h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6 shrink-0">
+        <header className="sticky top-0 z-30 flex-wrap py-2 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between gap-2 sm:gap-6 shrink-0">
           <div className="flex items-center gap-2 sm:gap-3 min-w-0">
             <button
               type="button"
@@ -311,17 +317,6 @@ export default function App() {
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             <select
-              aria-label="Active business division"
-              value={divisionFilter}
-              onChange={(e) => setDivisionFilter(e.target.value as DivisionFilter)}
-              className="hidden md:block h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 max-w-[185px]"
-            >
-              {isExecRole && <option value="All Divisions">All Divisions</option>}
-              <option value="Construction Machinery">Construction Machinery</option>
-              <option value="Fire Evacuation Lifts">Fire Evacuation Lifts</option>
-            </select>
-
-            <select
               aria-label="Active workspace role"
               value={roleKey}
               onChange={(e) => handleRoleChange(e.target.value as RoleKey)}
@@ -338,6 +333,8 @@ export default function App() {
                 onClick={async () => {
                   setNotifOpen(!notifOpen);
                   if (!notifOpen && unreadCount > 0) {
+                    const receipts = data.notifications.filter(n => n.id.startsWith('receipt-'));
+                    sessionStorage.setItem('spartan.receipts', JSON.stringify(receipts.map(n => ({ ...n, read: true }))));
                     await api.markNotificationsRead();
                     await fetchBootstrap();
                   }
@@ -393,10 +390,23 @@ export default function App() {
               </button>
             )}
           </div>
+          <div role="group" aria-label="Active business division" className="flex max-w-full overflow-x-auto rounded-full bg-slate-100 p-1 mx-auto">
+            {(['All Divisions', 'Construction Machinery', 'Fire Evacuation Lifts'] as const)
+              .filter(d => isExecRole || d !== 'All Divisions').map(d => (
+                <button key={d} aria-pressed={d === effectiveDivision} onClick={() => {
+                  if (d === effectiveDivision) return;
+                  setQuotePrefillLead(null);
+                  setQuotePrefillProduct(null);
+                  setQuotePrefillNote('');
+                  setDivisionFilter(d);
+                }}
+                  className="rounded-full px-3 py-2 text-xs font-semibold text-slate-600 aria-pressed:bg-[#C8102E] aria-pressed:text-white">{d}</button>
+              ))}
+          </div>
         </header>
 
         {/* Active Module Viewport */}
-        <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+        <main key={roleKey + effectiveDivision} className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
           {scopedData && (
             <>
               {activeModule === 'dashboard' && (

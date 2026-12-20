@@ -137,7 +137,7 @@ export const api = {
       voucherNumber: string;
       ledgerName: string;
       amountInr: number;
-      paymentStatus: 'Paid' | 'Pending' | 'Overdue';
+      paymentStatus: 'Paid' | 'Partial' | 'Pending' | 'Overdue';
       dueDate?: string;
       notes?: string;
     },

@@ -10,7 +10,7 @@ interface TeamDealersViewProps {
 }
 
 export const TeamDealersView: React.FC<TeamDealersViewProps> = ({ data, ctx, onRefresh }) => {
-  const [tab, setTab] = useState<'dealers' | 'employees'>('dealers');
+  const [tab, setTab] = useState<'dealers' | 'employees' | 'daily'>('dealers');
   const [showRegister, setShowRegister] = useState(false);
 
   const [companyName, setCompanyName] = useState('');
@@ -69,6 +69,10 @@ export const TeamDealersView: React.FC<TeamDealersViewProps> = ({ data, ctx, onR
             >
               Employees ({data.employees.length})
             </button>
+            <button type="button" aria-pressed={tab === 'daily'} onClick={() => setTab('daily')}
+              className="rounded px-3 py-1.5 font-medium aria-pressed:bg-white aria-pressed:shadow-sm">
+              Daily Activity & Leaderboard
+            </button>
           </div>
           {tab === 'dealers' && (
             <button
@@ -83,7 +87,7 @@ export const TeamDealersView: React.FC<TeamDealersViewProps> = ({ data, ctx, onR
         </div>
       </div>
 
-      {tab === 'dealers' ? (
+      {tab === 'daily' ? <Leaderboard data={data} /> : tab === 'dealers' ? (
         <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -239,3 +243,40 @@ export const TeamDealersView: React.FC<TeamDealersViewProps> = ({ data, ctx, onR
     </div>
   );
 };
+
+function Leaderboard({ data }: { data: BootstrapPayload }) {
+  // Demo snapshot: monthly target attainment, visits, calls, outstanding follow-ups, conversion.
+  const snapshot = [
+    [92, 5, 23, 2, 34], [106, 6, 26, 1, 39], [64, 3, 14, 7, 19],
+    [82, 4, 19, 3, 27], [58, 2, 12, 8, 15],
+  ];
+  const reps = data.employees.filter(e => e.role === 'sales_executive')
+    .map((rep, i) => ({ rep, stats: snapshot[i] ?? [0, 0, 0, 0, 0] }))
+    .sort((a, b) => b.stats[0] - a.stats[0]);
+  return <section className="space-y-3 text-xs">
+    <p className="text-slate-500">Demo day · Ranked by monthly target achieved. Fewer pending follow-ups is better.</p>
+    {reps.map(({rep, stats: [pct, sites, calls, pending, conversion]}, i) => {
+      const good = pct >= 80 && pending <= 4;
+      const metrics: [string, string, number][] = [
+        ['Achieved / Target', formatInr(rep.monthlyTargetInr * pct / 100, true) + ' / ' + formatInr(rep.monthlyTargetInr, true), pct],
+        ['Sites Visited Today', String(sites), sites / 6 * 100],
+        ['Calls Logged', String(calls), calls / 25 * 100],
+        ['Pending Follow-ups', String(pending), pending * 10],
+        ['Conversion', conversion + '%', conversion],
+      ];
+      return <article key={rep.id} className="grid grid-cols-2 items-center gap-4 rounded-lg border border-slate-200 bg-white p-4 lg:grid-cols-6">
+        <div><strong>#{i + 1} {rep.name}</strong>
+          <p className={good ? 'text-emerald-700' : 'text-amber-700'}>● {good ? 'On Track' : 'Needs Focus'}</p>
+        </div>
+        {metrics.map(([label, value, width]) => <div key={label}>
+          <p className="text-slate-500">{label}</p>
+          <p className="my-1 font-mono font-semibold">{value}</p>
+          <div className="h-1.5 overflow-hidden rounded bg-slate-100">
+            <div className={label === 'Pending Follow-ups' ? 'h-full bg-amber-500' : 'h-full bg-emerald-600'}
+              style={{ width: Math.min(100, width) + '%' }} />
+          </div>
+        </div>)}
+      </article>;
+    })}
+  </section>;
+}

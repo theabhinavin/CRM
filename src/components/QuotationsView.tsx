@@ -39,14 +39,14 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   const [showCalc, setShowCalc] = useState(false);
 
   const [quoteDivision, setQuoteDivision] = useState<DivisionKey>(
-    prefillProduct?.category === 'Fire Evacuation Lifts' || activeDivision === 'Fire Evacuation Lifts'
+    prefillLead?.division === 'Fire Evacuation Lifts' || prefillProduct?.category === 'Fire Evacuation Lifts' || activeDivision === 'Fire Evacuation Lifts'
       ? 'Fire Evacuation Lifts'
       : 'Construction Machinery'
   );
   const [customerName, setCustomerName] = useState(prefillLead?.companyName ?? '');
   const [customerGstin, setCustomerGstin] = useState('');
   const [freightInr, setFreightInr] = useState('45000');
-  const [installationInr, setInstallationInr] = useState('55000');
+  const [installationInr, setInstallationInr] = useState(String(prefillProduct?.quoteSetup?.erection ?? 55000));
   const [notes, setNotes] = useState(prefillNote);
   const [items, setItems] = useState<QuotationItem[]>(() => {
     const p = prefillProduct ?? (prefillLead?.productIds[0] ? data.products.find((pr) => pr.id === prefillLead.productIds[0]) : undefined);
@@ -57,7 +57,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
         model: p.model,
         name: p.name,
         imageUrl: p.imageUrl,
-        quantity: 1,
+        quantity: p.quoteSetup?.shafts ?? 1,
         unitPriceInr: ctx.role === 'dealer' ? p.dealerPriceInr : p.basePriceInr,
         discountPct: 2,
         specHighlight: `${p.capacity} · ${p.availability}`,
@@ -71,6 +71,11 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
     () => checkCorporateRateLock(data.corporateContracts ?? [], customerName, items),
     [data.corporateContracts, customerName, items]
   );
+
+  const customerRate = data.customers.find(c => c.companyName.toLowerCase() === customerName.trim().toLowerCase())?.contractRate;
+  const lockedRate = (model: string) => rateLockCheck.contract?.lockedRates[model] ?? customerRate;
+  const needsApproval = items.some(item => item.discountPct > 5) || rateLockCheck.requiresApproval || (ctx.role === 'sales_executive' &&
+    items.some(item => lockedRate(item.model) != null && lockedRate(item.model) !== item.unitPriceInr));
 
   const totals = useMemo(
     () =>
@@ -90,6 +95,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   function addItem() {
     const p = data.products.find((pr) => pr.id === pickerProductId);
     if (!p) return;
+    if (!items.length) setQuoteDivision(p.category === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery');
     setItems((prev) => [
       ...prev,
       {
@@ -128,6 +134,9 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
         },
         ctx
       );
+      if (needsApproval && res.quotation.status !== 'Pending Approval') {
+        await api.updateQuotation(res.quotation.id, { status: 'Pending Approval' }, ctx);
+      }
       setShowBuilder(false);
       onClearPrefill();
       setCustomerName('');
@@ -157,12 +166,16 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
             <Calculator className="h-4 w-4 text-[#C8102E]" />
-            Lift Calculator
+            Lift / Hoist Parameter Calculator
           </button>
           <button
             type="button"
             onClick={() => {
               setFormErr('');
+              if (!items.length) {
+                setInstallationInr('55000');
+                setNotes('');
+              }
               setShowBuilder(true);
             }}
             className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26]"
@@ -193,6 +206,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                 <tr key={q.id} onClick={() => setSelectedQuote(q)} className="hover:bg-slate-50/80 cursor-pointer">
                   <td className="py-3 px-4">
                     <div className="font-mono font-semibold text-slate-900">{q.quoteNumber}</div>
+                    <span className="rounded-full bg-slate-100 px-2 py-1 text-[10px]">{getQuoteDivision(q, allProducts ?? data.products)}</span>
                     <div className="text-[11px] text-slate-500">Rev {q.revision} · {q.createdAt}</div>
                   </td>
                   <td className="py-3 px-3 font-medium text-slate-900">{q.customerName}</td>
@@ -281,6 +295,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                     <button
                       key={div}
                       type="button"
+                      disabled={activeDivision !== 'All Divisions' && activeDivision !== div}
                       onClick={() => setQuoteDivision(div)}
                       className={`px-3 py-1 font-medium ${quoteDivision === div ? 'bg-[#C8102E] text-white' : 'bg-white text-slate-600'}`}
                     >
@@ -292,19 +307,19 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
               {rateLockCheck.contract && (
                 <div
                   className={`rounded-md border px-3.5 py-2.5 text-[11px] space-y-1 ${
-                    rateLockCheck.requiresApproval
+                    needsApproval
                       ? 'border-red-300 bg-red-50 text-red-900'
                       : 'border-amber-200 bg-amber-50 text-amber-900'
                   }`}
                 >
                   <div className="flex items-center gap-1.5 font-semibold">
                     <Lock className="h-3.5 w-3.5" />
-                    Corporate Rate Lock Active: {rateLockCheck.contract.accountName} ({rateLockCheck.contract.contractCode}) — Max {rateLockCheck.contract.maxDiscountPct}% Discount
+                    Rate Locked · {rateLockCheck.contract.accountName} ({rateLockCheck.contract.contractCode}) — Max {rateLockCheck.contract.maxDiscountPct}% Discount
                   </div>
-                  {rateLockCheck.requiresApproval ? (
+                  {needsApproval ? (
                     <ul className="list-disc pl-4 space-y-0.5">
                       {rateLockCheck.violations.map((v, i) => <li key={i}>{v}</li>)}
-                      <li className="font-medium">Saving will lock this quotation for Director/VP approval.</li>
+                      <li className="font-medium">Manager approval required.</li>
                     </ul>
                   ) : (
                     <div>Quoted lines comply with the master rate agreement.</div>
@@ -345,6 +360,15 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                         )}
                         <div className="min-w-0">
                           <div className="font-semibold text-slate-900 truncate">{item.model}</div>
+                          <label>Unit price (₹)
+                            <input type="number" min="1" required className="block w-full rounded border p-1 font-mono" value={item.unitPriceInr}
+                              onChange={e => setItems(prev => prev.map((it, i) => i === idx ? { ...it, unitPriceInr: Number(e.target.value) } : it))} />
+                          </label>
+                          {lockedRate(item.model) != null && <button type="button" className="text-left text-xs text-amber-800"
+                            onClick={() => setItems(prev => prev.map((it, i) => i === idx ? { ...it, unitPriceInr: lockedRate(it.model)! } : it))}>
+                            🔒 Rate Locked · Use {formatInr(lockedRate(item.model)!)}
+                            {needsApproval && item.unitPriceInr !== lockedRate(item.model) && ' · Price differs. Manager approval needed.'}
+                          </button>}
                           <div className="text-[11px] text-slate-500 truncate">{item.specHighlight}</div>
                         </div>
                       </div>
@@ -412,7 +436,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
               <button type="button" onClick={() => setShowBuilder(false)} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700">Cancel</button>
-              <button type="submit" className="h-9 rounded-md bg-[#C8102E] px-5 text-xs font-semibold text-white hover:bg-[#A60D26]">Save Quotation</button>
+              <button type="submit" className="h-9 rounded-md bg-[#C8102E] px-5 text-xs font-semibold text-white hover:bg-[#A60D26]">{needsApproval ? 'Request Manager Approval' : 'Save Quotation'}</button>
             </div>
           </form>
         </div>
@@ -507,7 +531,8 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <div className="space-y-2 text-slate-600">
                   <div className="font-semibold text-slate-900">Terms & Conditions</div>
-                  <p>{activeQuote.terms}</p>
+                  <p>{getDivisionTerms(getQuoteDivision(activeQuote, allProducts ?? data.products))}</p>
+                  <p>{activeQuote.terms !== getDivisionTerms(getQuoteDivision(activeQuote, allProducts ?? data.products)) && activeQuote.terms}</p>
                   {activeQuote.notes && <p className="italic">{activeQuote.notes}</p>}
                 </div>
                 <div className="font-mono tabular-nums space-y-1.5 bg-slate-50 p-4 rounded border border-slate-200">
@@ -534,7 +559,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                   className="inline-flex h-9 items-center gap-1.5 rounded-md bg-emerald-700 px-4 text-xs font-semibold text-white hover:bg-emerald-800"
                 >
                   <Check className="h-3.5 w-3.5" />
-                  Approve Discount
+                  Approve Quote
                 </button>
               )}
               {['Draft', 'Approved'].includes(activeQuote.status) && (
@@ -549,7 +574,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                   Mark as Sent
                 </button>
               )}
-              {activeQuote.status !== 'Accepted' && (
+              {!['Accepted', 'Pending Approval'].includes(activeQuote.status) && (
                 <button
                   type="button"
                   onClick={async () => {
@@ -570,17 +595,18 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
       <LiftCalculatorModal
         open={showCalc}
         onClose={() => setShowCalc(false)}
-        products={allProducts ?? data.products}
+        products={data.products}
         defaultDivision={activeDivision === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery'}
         onApplyProduct={(product, note) => {
           setQuoteDivision(product.category === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery');
+          setInstallationInr(String(product.quoteSetup?.erection ?? 55000));
           setItems([
             {
               productId: product.id,
               model: product.model,
               name: product.name,
               imageUrl: product.imageUrl,
-              quantity: 1,
+              quantity: product.quoteSetup?.shafts ?? 1,
               unitPriceInr: ctx.role === 'dealer' ? product.dealerPriceInr : product.basePriceInr,
               discountPct: 0,
               specHighlight: `${product.capacity} · HSN ${product.hsnCode}`,

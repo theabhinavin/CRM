@@ -11,7 +11,7 @@ export type RoleKey =
 
 export type DivisionKey = 'Construction Machinery' | 'Fire Evacuation Lifts';
 export type DivisionFilter = 'All Divisions' | DivisionKey;
-export type PaymentSyncStatus = 'Paid' | 'Pending' | 'Overdue';
+export type PaymentSyncStatus = 'Paid' | 'Partial' | 'Pending' | 'Overdue';
 
 export type ModuleKey =
   | 'dashboard'
@@ -58,6 +58,7 @@ export interface Branch {
 }
 
 export interface Employee {
+  division?: DivisionKey;
   id: string;
   name: string;
   email: string;
@@ -88,6 +89,7 @@ export interface CustomerContact {
 }
 
 export interface Customer {
+  contractRate?: number;
   id: string;
   companyName: string;
   type: 'Company' | 'Individual';
@@ -207,6 +209,7 @@ export interface ProductSpec {
 }
 
 export interface Product {
+  quoteSetup?: { shafts: number; erection: number };
   id: string;
   model: string;
   name: string;

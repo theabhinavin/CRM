@@ -36,11 +36,18 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
     [division, buildingHeightM, floors, payloadKg, twinCage]
   );
 
+  const [shafts, setShafts] = useState(1);
+  const [steel, setSteel] = useState(false);
+  const [doors, setDoors] = useState(false);
+  const unit = spec.basePriceInr + spec.mastAddonInr + (steel ? 85000 : 0) + (doors ? 48000 : 0);
+  const valid = buildingHeightM >= 15 && buildingHeightM <= 350 && floors >= 5 &&
+    floors <= 110 && Number.isInteger(floors) && payloadKg >= 500 && payloadKg <= 4000;
+  const erection = spec.erectionInr * shafts;
+
   if (!open) return null;
 
   const matchedProduct =
-    products.find((p) => p.id === spec.productId || p.model === spec.recommendedModel) ??
-    products[0];
+    products.find((p) => p.id === spec.productId || p.model === spec.recommendedModel);
 
   return (
     <div
@@ -54,7 +61,7 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
           <div className="flex items-center gap-2">
             <Calculator className="h-4 w-4 text-[#C8102E]" />
             <h2 id="lift-calc-title" className="text-base font-semibold text-slate-900">
-              Dynamic Lift & Hoist Calculator
+              Lift / Hoist Parameter Calculator
             </h2>
           </div>
           <button
@@ -72,6 +79,7 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
           <div className="grid grid-cols-2 gap-2">
             {(['Construction Machinery', 'Fire Evacuation Lifts'] as DivisionKey[]).map((div) => (
               <button
+                disabled={!products.some(p => (p.category === 'Fire Evacuation Lifts') === (div === 'Fire Evacuation Lifts'))}
                 key={div}
                 type="button"
                 onClick={() => setDivision(div)}
@@ -125,7 +133,7 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
             </div>
             <div>
               <label className="block font-medium text-slate-700 mb-1" htmlFor="calc-payload">
-                Target Payload (kg)
+                Capacity (kg) · ~{Math.floor(payloadKg / 75)} persons
               </label>
               <input
                 id="calc-payload"
@@ -140,6 +148,18 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
             </div>
           </div>
 
+          <div className="flex flex-wrap items-center gap-4">
+            <label>Number of Shafts
+              <input type="number" min={1} max={50} value={shafts}
+                className="ml-2 w-16 rounded border p-2 font-mono"
+                onChange={e => setShafts(Math.max(1, Math.min(50, Math.floor(Number(e.target.value)))))} />
+            </label>
+            <fieldset className="space-y-1">
+              <legend className="font-semibold">Material Add-ons per shaft</legend>
+              <label className="block"><input type="checkbox" checked={steel} onChange={e => setSteel(e.target.checked)} /> Stainless lining +₹85,000</label>
+              <label className="block"><input type="checkbox" checked={doors} onChange={e => setDoors(e.target.checked)} /> Reinforced doors +₹48,000</label>
+            </fieldset>
+          </div>
           {division === 'Construction Machinery' && (
             <label className="inline-flex items-center gap-2 text-slate-700 cursor-pointer">
               <input
@@ -165,9 +185,9 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
                 <div className="text-[11px] text-slate-600 mt-0.5">{spec.capacityLabel}</div>
               </div>
               <div className="text-right">
-                <div className="text-[11px] text-slate-500">Est. Package (Ex-GST)</div>
+                <div className="text-[11px] text-slate-500">Unit price {formatInr(unit)} × {shafts} + erection (ex-GST)</div>
                 <div className="font-mono text-xl font-semibold text-slate-900 tabular-nums">
-                  {formatInr(spec.estimatedTotalInr)}
+                  {formatInr(unit * shafts + erection)}
                 </div>
               </div>
             </div>
@@ -204,7 +224,7 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
               </div>
               <div className="flex justify-between">
                 <span>Erection, Tie-in & Load Test Estimate</span>
-                <span>{formatInr(spec.erectionInr)}</span>
+                <span>{formatInr(erection)}</span>
               </div>
             </div>
           </div>
@@ -218,17 +238,20 @@ export const LiftCalculatorModal: React.FC<LiftCalculatorModalProps> = ({
           >
             Close
           </button>
+          {!valid && <span role="alert" className="text-xs text-red-700">Use 15–350 m, 5–110 floors and 500–4,000 kg.</span>}
           {matchedProduct && (
             <button
               type="button"
+              disabled={!valid}
               onClick={() => {
-                const note = `Sized via Lift Calculator: ${buildingHeightM}m (${floors} floors), ${payloadKg} kg payload, ${spec.mastSectionsNeeded} mast sections, ${spec.tieInCount} tie-ins (${spec.complianceStandard}).`;
-                onApplyProduct(matchedProduct, note);
+                const note = `Sized via Lift Calculator: ${shafts} shaft(s)${steel ? ", stainless lining" : ""}${doors ? ", reinforced doors" : ""}, ${buildingHeightM}m (${floors} floors), ${payloadKg} kg payload, ${spec.mastSectionsNeeded} mast sections, ${spec.tieInCount} tie-ins (${spec.complianceStandard}).`;
+                onApplyProduct({ ...matchedProduct, basePriceInr: unit, dealerPriceInr: unit,
+                  quoteSetup: { shafts, erection } }, note);
                 onClose();
               }}
               className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26]"
             >
-              Add to Quotation
+              Apply Price to Quote
               <ArrowRight className="h-3.5 w-3.5" />
             </button>
           )}
