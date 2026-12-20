@@ -1,34 +1,53 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Printer, X, Check, ArrowRight, Trash2 } from 'lucide-react';
-import type { Lead, Product, Quotation, QuotationItem } from '../types';
+import { Plus, Printer, X, Check, ArrowRight, Trash2, Calculator, Lock } from 'lucide-react';
+import type { DivisionFilter, DivisionKey, Lead, Product, Quotation, QuotationItem } from '../types';
 import { api, type ApiContext, type BootstrapPayload } from '../lib/api';
-import { calculateQuotationTotals, formatInr } from '../lib/crmLogic';
+import {
+  calculateQuotationTotals,
+  checkCorporateRateLock,
+  formatInr,
+  getDivisionTerms,
+  getQuoteDivision,
+} from '../lib/crmLogic';
+import { LiftCalculatorModal } from './LiftCalculatorModal';
 
 interface QuotationsViewProps {
   data: BootstrapPayload;
+  allProducts?: Product[];
+  activeDivision?: DivisionFilter;
   ctx: ApiContext;
   prefillLead?: Lead | null;
   prefillProduct?: Product | null;
+  prefillNote?: string;
   onClearPrefill: () => void;
   onRefresh: () => Promise<void>;
 }
 
 export const QuotationsView: React.FC<QuotationsViewProps> = ({
   data,
+  allProducts,
+  activeDivision = 'All Divisions',
   ctx,
   prefillLead,
   prefillProduct,
+  prefillNote = '',
   onClearPrefill,
   onRefresh,
 }) => {
   const [selectedQuote, setSelectedQuote] = useState<Quotation | null>(null);
   const [showBuilder, setShowBuilder] = useState(Boolean(prefillLead || prefillProduct));
+  const [showCalc, setShowCalc] = useState(false);
 
+  const [quoteDivision, setQuoteDivision] = useState<DivisionKey>(
+    prefillProduct?.category === 'Fire Evacuation Lifts' || activeDivision === 'Fire Evacuation Lifts'
+      ? 'Fire Evacuation Lifts'
+      : 'Construction Machinery'
+  );
   const [customerName, setCustomerName] = useState(prefillLead?.companyName ?? '');
   const [customerGstin, setCustomerGstin] = useState('');
   const [freightInr, setFreightInr] = useState('45000');
   const [installationInr, setInstallationInr] = useState('55000');
-  const [notes, setNotes] = useState('');
+  const [notes, setNotes] = useState(prefillNote);
   const [items, setItems] = useState<QuotationItem[]>(() => {
     const p = prefillProduct ?? (prefillLead?.productIds[0] ? data.products.find((pr) => pr.id === prefillLead.productIds[0]) : undefined);
     if (!p) return [];
@@ -47,6 +66,11 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
   });
   const [pickerProductId, setPickerProductId] = useState(data.products[0]?.id ?? '');
   const [formErr, setFormErr] = useState('');
+
+  const rateLockCheck = useMemo(
+    () => checkCorporateRateLock(data.corporateContracts ?? [], customerName, items),
+    [data.corporateContracts, customerName, items]
+  );
 
   const totals = useMemo(
     () =>
@@ -98,6 +122,8 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
           freightInr: Number(freightInr) || 0,
           installationInr: Number(installationInr) || 0,
           gstPct: 18,
+          division: quoteDivision,
+          terms: getDivisionTerms(quoteDivision),
           notes,
         },
         ctx
@@ -124,17 +150,27 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             Branded industrial proposals with machinery photographs, GST 18%, freight, erection, and VP approval workflow (&gt;5% discount).
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            setFormErr('');
-            setShowBuilder(true);
-          }}
-          className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26]"
-        >
-          <Plus className="h-4 w-4" />
-          Create Quotation
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCalc(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+          >
+            <Calculator className="h-4 w-4 text-[#C8102E]" />
+            Lift Calculator
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFormErr('');
+              setShowBuilder(true);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26]"
+          >
+            <Plus className="h-4 w-4" />
+            Create Quotation
+          </button>
+        </div>
       </div>
 
       {/* Quotation Table */}
@@ -199,6 +235,33 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
         </div>
       </div>
 
+      {/* Active Corporate Rate Lock Agreements */}
+      {(data.corporateContracts ?? []).length > 0 && (
+        <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="px-5 py-3 border-b border-slate-200 flex items-center gap-2">
+            <Lock className="h-3.5 w-3.5 text-[#C8102E]" />
+            <h2 className="text-xs font-semibold text-slate-900">Corporate Rate Lock Contracts (Approval Guardrails)</h2>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-slate-100 text-xs">
+            {(data.corporateContracts ?? []).map((cc) => (
+              <div key={cc.id} className="p-4 space-y-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">{cc.accountName}</span>
+                  <span className="font-mono text-[10px] text-slate-500">Max {cc.maxDiscountPct}% disc</span>
+                </div>
+                <div className="font-mono text-[11px] text-slate-500">{cc.contractCode} · Valid {cc.validUntil}</div>
+                <div className="text-[11px] text-slate-600 pt-1">
+                  {Object.entries(cc.lockedRates)
+                    .slice(0, 3)
+                    .map(([m, p]) => `${m}: ${formatInr(p, true)}`)
+                    .join(' · ')}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* Quotation Builder Modal */}
       {showBuilder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
@@ -211,6 +274,43 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             </div>
             <div className="p-5 overflow-y-auto space-y-4 text-xs">
               {formErr && <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-700">{formErr}</div>}
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-slate-100">
+                <span className="font-medium text-slate-700">Quotation Template / Division</span>
+                <div className="inline-flex rounded border border-slate-300 overflow-hidden text-[11px]">
+                  {(['Construction Machinery', 'Fire Evacuation Lifts'] as DivisionKey[]).map((div) => (
+                    <button
+                      key={div}
+                      type="button"
+                      onClick={() => setQuoteDivision(div)}
+                      className={`px-3 py-1 font-medium ${quoteDivision === div ? 'bg-[#C8102E] text-white' : 'bg-white text-slate-600'}`}
+                    >
+                      {div}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {rateLockCheck.contract && (
+                <div
+                  className={`rounded-md border px-3.5 py-2.5 text-[11px] space-y-1 ${
+                    rateLockCheck.requiresApproval
+                      ? 'border-red-300 bg-red-50 text-red-900'
+                      : 'border-amber-200 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <Lock className="h-3.5 w-3.5" />
+                    Corporate Rate Lock Active: {rateLockCheck.contract.accountName} ({rateLockCheck.contract.contractCode}) — Max {rateLockCheck.contract.maxDiscountPct}% Discount
+                  </div>
+                  {rateLockCheck.requiresApproval ? (
+                    <ul className="list-disc pl-4 space-y-0.5">
+                      {rateLockCheck.violations.map((v, i) => <li key={i}>{v}</li>)}
+                      <li className="font-medium">Saving will lock this quotation for Director/VP approval.</li>
+                    </ul>
+                  ) : (
+                    <div>Quoted lines comply with the master rate agreement.</div>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block font-medium text-slate-700 mb-1">Customer / Company *</label>
@@ -338,7 +438,16 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             <div className="p-8 overflow-y-auto space-y-6 text-xs">
               <div className="flex items-start justify-between border-b-2 border-[#C8102E] pb-4">
                 <div>
-                  <div className="font-display text-2xl font-bold tracking-tight text-slate-900">SPARTAN ENGINEERING INDUSTRIES</div>
+                  <div className="font-display text-2xl font-bold tracking-tight text-slate-900">
+                    {getQuoteDivision(activeQuote, allProducts ?? data.products) === 'Fire Evacuation Lifts'
+                      ? 'SPARTAN FIRE EVACUATION SYSTEMS'
+                      : 'SPARTAN ENGINEERING INDUSTRIES'}
+                  </div>
+                  <div className="text-[11px] font-medium text-[#C8102E] mt-0.5">
+                    {getQuoteDivision(activeQuote, allProducts ?? data.products) === 'Fire Evacuation Lifts'
+                      ? 'Division: Fire Evacuation Lifts · IS 15259 / NBC 2016 Part 4 Compliant Proposal'
+                      : 'Division: Construction Machinery · IS 1273 / CE Certified Equipment Proposal'}
+                  </div>
                   <div className="text-slate-500 mt-1">Spartan House, Sakinaka, Andheri-Kurla Rd, Mumbai 400072 · +91 22 4055 0226</div>
                   <div className="text-slate-500">espartan@spartanindia.com · www.spartanindia.com</div>
                 </div>
@@ -458,6 +567,29 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
           </div>
         </div>
       )}
+      <LiftCalculatorModal
+        open={showCalc}
+        onClose={() => setShowCalc(false)}
+        products={allProducts ?? data.products}
+        defaultDivision={activeDivision === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery'}
+        onApplyProduct={(product, note) => {
+          setQuoteDivision(product.category === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery');
+          setItems([
+            {
+              productId: product.id,
+              model: product.model,
+              name: product.name,
+              imageUrl: product.imageUrl,
+              quantity: 1,
+              unitPriceInr: ctx.role === 'dealer' ? product.dealerPriceInr : product.basePriceInr,
+              discountPct: 0,
+              specHighlight: `${product.capacity} · HSN ${product.hsnCode}`,
+            },
+          ]);
+          setNotes(note);
+          setShowBuilder(true);
+        }}
+      />
     </div>
   );
 };

@@ -10,6 +10,11 @@ import {
   computeAgentPerformance,
   findDuplicateLeads,
   buildCsv,
+  screenIndiaMartEnquiry,
+  checkCorporateRateLock,
+  getDivisionTerms,
+  getQuoteDivision,
+  inferDivisionFromText,
 } from './src/lib/crmLogic.ts';
 import { appendAudit, genId, loadDb, saveDb } from './server/store.ts';
 import { createSeedDatabase } from './server/seedData.ts';
@@ -105,6 +110,8 @@ async function startServer() {
       estimatedValueInr: Number(estimatedValueInr) || 0,
       requirementSummary: String(requirementSummary ?? '').trim() || 'Machinery enquiry logged manually.',
       nextFollowUpDate: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10),
+      division: req.body?.division || inferDivisionFromText(String(requirementSummary ?? '')),
+      divisionDetails: req.body?.divisionDetails,
       createdAt: new Date().toISOString().slice(0, 10),
       updatedAt: new Date().toISOString().slice(0, 10),
     };
@@ -129,6 +136,149 @@ async function startServer() {
     });
     saveDb(db);
     res.status(201).json({ lead });
+  });
+
+  // --- AI IndiaMART Junk Filter ---
+  app.post('/api/leads/indiamart/screen', (req, res) => {
+    const db = loadDb();
+    const actor = getActor(req, db);
+    const { companyName, contactName, phone, city, message } = req.body ?? {};
+    if (!companyName?.trim() || !message?.trim()) {
+      return res.status(400).json({ error: 'Company/sender name and enquiry message are required.' });
+    }
+    const screening = screenIndiaMartEnquiry({
+      companyName: String(companyName),
+      contactName: String(contactName ?? 'IndiaMART Buyer'),
+      phone: String(phone ?? ''),
+      message: String(message),
+    });
+
+    if (!db.quarantinedLeads) db.quarantinedLeads = [];
+    if (screening.isJunk) {
+      const entry = {
+        id: genId('jq'),
+        source: 'IndiaMART' as const,
+        companyName: String(companyName).trim(),
+        contactName: String(contactName ?? 'IndiaMART Buyer').trim(),
+        phone: String(phone ?? '').trim() || 'Missing',
+        city: String(city ?? 'India').trim(),
+        message: String(message).trim(),
+        divisionGuess: screening.divisionGuess,
+        confidenceScore: screening.confidenceScore,
+        flagReason: screening.flagReason,
+        signals: screening.signals,
+        status: 'Quarantined' as const,
+        receivedAt: new Date().toISOString(),
+      };
+      db.quarantinedLeads.unshift(entry);
+      appendAudit(db, {
+        ...actor,
+        actorRole: actor.role,
+        action: 'INDIAMART_JUNK_BLOCKED',
+        module: 'leads',
+        target: entry.id,
+        details: `Quarantined IndiaMART enquiry from ${entry.companyName}: ${entry.flagReason}`,
+      });
+      saveDb(db);
+      return res.status(201).json({ isJunk: true, entry, screening });
+    }
+
+    const lead: Lead = {
+      id: genId('lead'),
+      companyName: String(companyName).trim(),
+      contactName: String(contactName ?? 'IndiaMART Buyer').trim(),
+      phone: String(phone ?? '').trim(),
+      email: '',
+      city: String(city ?? 'Mumbai').trim(),
+      branchId: 'b-mum',
+      region: 'West',
+      source: 'IndiaMART',
+      priority: 'High',
+      temperature: 'Warm',
+      aiScore: 'High Intent',
+      aiScoreReason: `Passed IndiaMART AI filter (${screening.confidenceScore}% confidence): ${screening.flagReason}`,
+      status: 'New',
+      assignedAgentId: screening.divisionGuess === 'Fire Evacuation Lifts' ? 'emp-rohan' : 'emp-amit',
+      productIds: [],
+      estimatedValueInr: screening.divisionGuess === 'Fire Evacuation Lifts' ? 3650000 : 1850000,
+      requirementSummary: String(message).trim(),
+      nextFollowUpDate: new Date(Date.now() + 86400000).toISOString().slice(0, 10),
+      division: screening.divisionGuess,
+      createdAt: new Date().toISOString().slice(0, 10),
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    db.leads.unshift(lead);
+    appendAudit(db, {
+      ...actor,
+      actorRole: actor.role,
+      action: 'INDIAMART_LEAD_APPROVED',
+      module: 'leads',
+      target: lead.id,
+      details: `Auto-qualified IndiaMART lead ${lead.companyName} into ${lead.division}.`,
+    });
+    saveDb(db);
+    return res.status(201).json({ isJunk: false, lead, screening });
+  });
+
+  app.post('/api/leads/indiamart/:id/promote', (req, res) => {
+    const db = loadDb();
+    const actor = getActor(req, db);
+    const entry = (db.quarantinedLeads ?? []).find((q) => q.id === req.params.id);
+    if (!entry) return res.status(404).json({ error: 'Quarantined enquiry not found.' });
+    entry.status = 'Approved';
+    const lead: Lead = {
+      id: genId('lead'),
+      companyName: entry.companyName,
+      contactName: entry.contactName,
+      phone: entry.phone,
+      email: '',
+      city: entry.city,
+      branchId: 'b-mum',
+      region: 'West',
+      source: 'IndiaMART',
+      priority: 'Normal',
+      temperature: 'Warm',
+      aiScore: 'Medium Intent',
+      aiScoreReason: 'Manually promoted from IndiaMART Quarantine by sales team.',
+      status: 'New',
+      assignedAgentId: actor.role === 'sales_executive' ? actor.actorId : 'emp-amit',
+      productIds: [],
+      estimatedValueInr: entry.divisionGuess === 'Fire Evacuation Lifts' ? 3650000 : 1850000,
+      requirementSummary: entry.message,
+      nextFollowUpDate: new Date(Date.now() + 86400000 * 2).toISOString().slice(0, 10),
+      division: entry.divisionGuess,
+      createdAt: new Date().toISOString().slice(0, 10),
+      updatedAt: new Date().toISOString().slice(0, 10),
+    };
+    db.leads.unshift(lead);
+    appendAudit(db, {
+      ...actor,
+      actorRole: actor.role,
+      action: 'PROMOTE_QUARANTINED_LEAD',
+      module: 'leads',
+      target: lead.id,
+      details: `Promoted ${entry.companyName} from quarantine to pipeline.`,
+    });
+    saveDb(db);
+    res.json({ lead, entry });
+  });
+
+  app.post('/api/leads/indiamart/:id/discard', (req, res) => {
+    const db = loadDb();
+    const actor = getActor(req, db);
+    const entry = (db.quarantinedLeads ?? []).find((q) => q.id === req.params.id);
+    if (!entry) return res.status(404).json({ error: 'Quarantined enquiry not found.' });
+    entry.status = 'Discarded';
+    appendAudit(db, {
+      ...actor,
+      actorRole: actor.role,
+      action: 'DISCARD_JUNK_LEAD',
+      module: 'leads',
+      target: entry.id,
+      details: `Discarded junk enquiry ${entry.companyName}.`,
+    });
+    saveDb(db);
+    res.json({ entry });
   });
 
   app.patch('/api/leads/:id', (req, res) => {
@@ -375,6 +525,10 @@ async function startServer() {
       return res.status(400).json({ error: 'Customer name and at least one product line item are required.' });
     }
     const maxDisc = Math.max(...items.map((i: any) => Number(i.discountPct) || 0));
+    const division = req.body?.division || getQuoteDivision({ division: undefined, items }, db.products);
+    const lockCheck = checkCorporateRateLock(db.corporateContracts ?? [], customerName, items);
+    const requiresApproval = maxDisc > 5 || lockCheck.requiresApproval;
+
     const totals = calculateQuotationTotals({
       items,
       freightInr: Number(freightInr) || 0,
@@ -384,7 +538,7 @@ async function startServer() {
     const seq = 484 + db.quotations.length;
     const quotation = {
       id: genId('q'),
-      quoteNumber: `SEI/QT/2026/0${seq}`,
+      quoteNumber: division === 'Fire Evacuation Lifts' ? `SEI/FEL/2026/0${seq}` : `SEI/QT/2026/0${seq}`,
       revision: 1,
       customerId,
       customerName: customerName.trim(),
@@ -392,7 +546,7 @@ async function startServer() {
       leadId,
       branchId: db.employees.find((e) => e.id === actor.actorId)?.branchId ?? 'b-mum',
       assignedAgentId: actor.actorId,
-      status: (maxDisc > 5 ? 'Pending Approval' : 'Draft') as 'Pending Approval' | 'Draft',
+      status: (requiresApproval ? 'Pending Approval' : 'Draft') as 'Pending Approval' | 'Draft',
       items,
       subtotalInr: totals.subtotalInr,
       discountInr: totals.discountInr,
@@ -402,12 +556,28 @@ async function startServer() {
       gstInr: totals.gstInr,
       grandTotalInr: totals.grandTotalInr,
       validUntil: validUntil || new Date(Date.now() + 86400000 * 21).toISOString().slice(0, 10),
-      terms: terms || '30% advance with PO, 60% against dispatch readiness, 10% post commissioning. Warranty: 12 months.',
+      terms: terms || getDivisionTerms(division),
       notes: notes || '',
       createdAt: new Date().toISOString().slice(0, 10),
       updatedAt: new Date().toISOString().slice(0, 10),
+      division,
+      rateLockContractId: lockCheck.contract?.id,
+      rateLockBreach: lockCheck.requiresApproval,
+      rateLockReason: lockCheck.requiresApproval ? lockCheck.violations.join('; ') : undefined,
     };
     db.quotations.unshift(quotation);
+    if (lockCheck.requiresApproval) {
+      db.notifications.unshift({
+        id: genId('n'),
+        title: `Rate Lock Alert: ${lockCheck.contract?.accountName}`,
+        message: `${quotation.quoteNumber} requires Director override — ${lockCheck.violations[0]}`,
+        module: 'quotations',
+        severity: 'critical',
+        timestamp: new Date().toISOString(),
+        read: false,
+        division,
+      });
+    }
     if (leadId) {
       const lead = db.leads.find((l) => l.id === leadId);
       if (lead && lead.status !== 'Converted') {
@@ -531,6 +701,86 @@ async function startServer() {
     res.status(201).json({ order, quotation: quote });
   });
 
+  // --- Tally-to-Sales Payment Sync ---
+  app.post('/api/integrations/tally/sync', (req, res) => {
+    const db = loadDb();
+    const actor = getActor(req, db);
+    const { orderId, voucherNumber, ledgerName, amountInr, paymentStatus, dueDate, notes } = req.body ?? {};
+    const order = db.orders.find((o) => o.id === orderId || o.orderNumber === orderId);
+    if (!order) return res.status(404).json({ error: 'Order not found for Tally voucher sync.' });
+    if (!voucherNumber?.trim()) {
+      return res.status(400).json({ error: 'Tally voucher number is required.' });
+    }
+
+    const amt = Math.max(0, Number(amountInr) || 0);
+    if (amt > 0) {
+      order.payments.push({
+        id: genId('pay'),
+        date: new Date().toISOString().slice(0, 10),
+        amountInr: amt,
+        mode: 'NEFT/RTGS',
+        reference: voucherNumber.trim(),
+      });
+      order.paidAmountInr = Math.min(order.totalValueInr, order.paidAmountInr + amt);
+      const cust = db.customers.find((c) => c.id === order.customerId);
+      if (cust) {
+        cust.outstandingPaymentInr = Math.max(0, cust.outstandingPaymentInr - amt);
+      }
+    }
+
+    const resolvedStatus: 'Paid' | 'Pending' | 'Overdue' =
+      paymentStatus || (order.paidAmountInr >= order.totalValueInr ? 'Paid' : 'Pending');
+    order.paymentStatus = resolvedStatus;
+    order.tallyVoucherNo = voucherNumber.trim();
+    if (dueDate) order.dueDate = dueDate;
+    order.lastTallySyncAt = new Date().toISOString();
+
+    const syncEntry = {
+      id: genId('ts'),
+      orderId: order.id,
+      orderNumber: order.orderNumber,
+      customerName: order.customerName,
+      assignedAgentId: order.assignedAgentId,
+      voucherNumber: voucherNumber.trim(),
+      ledgerName: String(ledgerName || order.customerName).trim(),
+      amountInr: amt,
+      paymentStatus: resolvedStatus,
+      dueDate,
+      syncedBy: `${actor.actorName} (TallyPrime Sync)`,
+      syncedAt: new Date().toISOString(),
+      notes: String(notes ?? '').trim(),
+    };
+    if (!db.tallySyncLogs) db.tallySyncLogs = [];
+    db.tallySyncLogs.unshift(syncEntry);
+
+    const assignedAgent = db.employees.find((e) => e.id === order.assignedAgentId);
+    const severity: 'info' | 'warning' | 'critical' =
+      resolvedStatus === 'Overdue' ? 'critical' : resolvedStatus === 'Pending' ? 'warning' : 'info';
+    const notification = {
+      id: genId('n'),
+      title: `Tally Sync: ${order.customerName} — ${resolvedStatus}`,
+      message: `${voucherNumber.trim()} posted for ${order.orderNumber}${amt > 0 ? ` (₹${amt.toLocaleString('en-IN')})` : ''}. Alert pushed to ${assignedAgent?.name ?? 'Sales Agent'}.`,
+      module: 'orders' as ModuleKey,
+      severity,
+      timestamp: new Date().toISOString(),
+      read: false,
+      recipientAgentId: order.assignedAgentId,
+      division: order.division,
+    };
+    db.notifications.unshift(notification);
+
+    appendAudit(db, {
+      ...actor,
+      actorRole: actor.role,
+      action: 'TALLY_PAYMENT_SYNC',
+      module: 'orders',
+      target: order.orderNumber,
+      details: `Synced Tally voucher ${voucherNumber.trim()} (${resolvedStatus}) — notified ${assignedAgent?.name ?? order.assignedAgentId}.`,
+    });
+    saveDb(db);
+    res.status(201).json({ order, syncEntry, notification });
+  });
+
   // --- Orders ---
   app.patch('/api/orders/:id', (req, res) => {
     const db = loadDb();
@@ -558,6 +808,7 @@ async function startServer() {
         if (cust) {
           cust.outstandingPaymentInr = Math.max(0, cust.outstandingPaymentInr - amt);
         }
+        order.paymentStatus = order.paidAmountInr >= order.totalValueInr ? 'Paid' : 'Pending';
       }
     }
     appendAudit(db, {

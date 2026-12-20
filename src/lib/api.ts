@@ -118,5 +118,35 @@ export const api = {
   synthesizeVoice: (body: { text: string; language?: string }, ctx: ApiContext) =>
     request<{ audioBase64: string; mimeType: string }>('/api/ai/tts', { method: 'POST', body: JSON.stringify(body) }, ctx),
   markNotificationsRead: () => request<{ ok: boolean }>('/api/notifications/read-all', { method: 'POST' }),
+  screenIndiaMartLead: (
+    body: { companyName: string; contactName: string; phone: string; city: string; message: string },
+    ctx: ApiContext
+  ) =>
+    request<{ isJunk: boolean; entry?: any; lead?: any; screening: any }>(
+      '/api/leads/indiamart/screen',
+      { method: 'POST', body: JSON.stringify(body) },
+      ctx
+    ),
+  promoteQuarantinedLead: (id: string, ctx: ApiContext) =>
+    request<{ lead: any; entry: any }>(`/api/leads/indiamart/${id}/promote`, { method: 'POST' }, ctx),
+  discardQuarantinedLead: (id: string, ctx: ApiContext) =>
+    request<{ entry: any }>(`/api/leads/indiamart/${id}/discard`, { method: 'POST' }, ctx),
+  syncTallyPayment: (
+    body: {
+      orderId: string;
+      voucherNumber: string;
+      ledgerName: string;
+      amountInr: number;
+      paymentStatus: 'Paid' | 'Pending' | 'Overdue';
+      dueDate?: string;
+      notes?: string;
+    },
+    ctx: ApiContext
+  ) =>
+    request<{ order: any; syncEntry: any; notification: any }>(
+      '/api/integrations/tally/sync',
+      { method: 'POST', body: JSON.stringify(body) },
+      ctx
+    ),
   resetSeed: (ctx: ApiContext) => request<{ ok: boolean }>('/api/admin/reset-seed', { method: 'POST' }, ctx),
 };

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { X } from 'lucide-react';
-import type { Order, OrderStage } from '../types';
+import { RefreshCw, X } from 'lucide-react';
+import type { Order, OrderStage, PaymentSyncStatus } from '../types';
 import { api, type ApiContext, type BootstrapPayload } from '../lib/api';
 import { formatInr } from '../lib/crmLogic';
 
@@ -26,7 +26,20 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
   const [payMode, setPayMode] = useState<'NEFT/RTGS' | 'Cheque' | 'LC' | 'UPI'>('NEFT/RTGS');
   const [payRef, setPayRef] = useState('');
 
+  // Tally-to-Sales Payment Sync state
+  const [showTallyModal, setShowTallyModal] = useState(false);
+  const [tallyOrderId, setTallyOrderId] = useState(data.orders[0]?.id ?? '');
+  const [tallyVoucher, setTallyVoucher] = useState('');
+  const [tallyLedger, setTallyLedger] = useState('');
+  const [tallyAmount, setTallyAmount] = useState('');
+  const [tallyStatus, setTallyStatus] = useState<PaymentSyncStatus>('Paid');
+  const [tallyDueDate, setTallyDueDate] = useState('2026-12-30');
+  const [tallyNotes, setTallyNotes] = useState('');
+  const [tallyMsg, setTallyMsg] = useState('');
+  const [tallyErr, setTallyErr] = useState('');
+
   const filtered = data.orders.filter((o) => stageFilter === 'All' || o.stage === stageFilter);
+  const tallyLogs = data.tallySyncLogs ?? [];
 
   async function handleStageUpdate(orderId: string, stage: OrderStage) {
     await api.updateOrder(orderId, { stage }, ctx);
@@ -47,27 +60,80 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
     await onRefresh();
   }
 
+  async function handleTallySync(e: React.FormEvent) {
+    e.preventDefault();
+    setTallyErr('');
+    if (!tallyOrderId || !tallyVoucher.trim()) {
+      setTallyErr('Select an order and enter a Tally voucher number.');
+      return;
+    }
+    try {
+      const res = await api.syncTallyPayment(
+        {
+          orderId: tallyOrderId,
+          voucherNumber: tallyVoucher.trim(),
+          ledgerName: tallyLedger.trim(),
+          amountInr: Number(tallyAmount) || 0,
+          paymentStatus: tallyStatus,
+          dueDate: tallyDueDate,
+          notes: tallyNotes,
+        },
+        ctx
+      );
+      setTallyMsg(res.notification.message);
+      setShowTallyModal(false);
+      setTallyVoucher('');
+      setTallyLedger('');
+      setTallyAmount('');
+      setTallyNotes('');
+      await onRefresh();
+    } catch (err: any) {
+      setTallyErr(err.message || 'Failed to sync Tally voucher.');
+    }
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Sales Orders & Fulfillment</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            Track lifecycle from PO confirmation through Atgaon production, dispatch, installation, and final payment collection.
+            Track lifecycle from PO confirmation through dispatch, installation, and Tally-to-Sales payment alerts.
           </p>
         </div>
-        <select
-          aria-label="Filter orders by stage"
-          value={stageFilter}
-          onChange={(e) => setStageFilter(e.target.value)}
-          className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700"
-        >
-          <option value="All">All Stages ({data.orders.length})</option>
-          {STAGES.map((st) => (
-            <option key={st} value={st}>{st}</option>
-          ))}
-        </select>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setTallyErr('');
+              if (!tallyOrderId && data.orders[0]) setTallyOrderId(data.orders[0].id);
+              setShowTallyModal(true);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
+          >
+            <RefreshCw className="h-3.5 w-3.5" />
+            Post Tally Entry
+          </button>
+          <select
+            aria-label="Filter orders by stage"
+            value={stageFilter}
+            onChange={(e) => setStageFilter(e.target.value)}
+            className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700"
+          >
+            <option value="All">All Stages ({data.orders.length})</option>
+            {STAGES.map((st) => (
+              <option key={st} value={st}>{st}</option>
+            ))}
+          </select>
+        </div>
       </div>
+
+      {tallyMsg && (
+        <div className="rounded-md border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-emerald-900 flex items-center justify-between gap-3">
+          <span><strong>Tally Alert Pushed:</strong> {tallyMsg}</span>
+          <button type="button" onClick={() => setTallyMsg('')} className="text-emerald-700 hover:underline">Dismiss</button>
+        </div>
+      )}
 
       {/* Stage Summary Row */}
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
@@ -100,6 +166,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                 <th className="py-3 px-3">Customer & Site</th>
                 <th className="py-3 px-3">Machinery</th>
                 <th className="py-3 px-3">Lifecycle Stage</th>
+                <th className="py-3 px-3">Tally Status</th>
                 <th className="py-3 px-3 text-right">Total Value</th>
                 <th className="py-3 px-3 text-right">Pending</th>
                 <th className="py-3 px-4 text-right">Payment</th>
@@ -108,6 +175,8 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
             <tbody className="divide-y divide-slate-100">
               {filtered.map((ord) => {
                 const pending = Math.max(0, ord.totalValueInr - ord.paidAmountInr);
+                const payStatus: PaymentSyncStatus =
+                  ord.paymentStatus ?? (pending === 0 ? 'Paid' : 'Pending');
                 return (
                   <tr key={ord.id} className="hover:bg-slate-50/70">
                     <td className="py-3 px-4">
@@ -116,7 +185,7 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-medium text-slate-900">{ord.customerName}</div>
-                      <div className="text-[11px] text-slate-500 truncate max-w-[200px]">{ord.siteLocation}</div>
+                      <div className="text-[11px] text-slate-500 truncate max-w-[190px]">{ord.siteLocation}</div>
                     </td>
                     <td className="py-3 px-3 text-slate-700">
                       {ord.items.map((i) => `${i.quantity}× ${i.model}`).join(', ')}
@@ -130,6 +199,22 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
                       >
                         {STAGES.map((st) => <option key={st} value={st}>{st}</option>)}
                       </select>
+                    </td>
+                    <td className="py-3 px-3">
+                      <div
+                        className={`font-medium ${
+                          payStatus === 'Paid'
+                            ? 'text-emerald-700'
+                            : payStatus === 'Overdue'
+                            ? 'text-[#C8102E]'
+                            : 'text-amber-700'
+                        }`}
+                      >
+                        {payStatus}
+                      </div>
+                      {ord.tallyVoucherNo && (
+                        <div className="font-mono text-[10px] text-slate-400">{ord.tallyVoucherNo}</div>
+                      )}
                     </td>
                     <td className="py-3 px-3 text-right font-mono font-medium tabular-nums text-slate-900">
                       {formatInr(ord.totalValueInr, true)}
@@ -160,6 +245,153 @@ export const OrdersView: React.FC<OrdersViewProps> = ({ data, ctx, onRefresh }) 
           </table>
         </div>
       </div>
+
+      {/* Tally-to-Sales Payment Sync Feed */}
+      <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900">Tally-to-Sales Payment Sync Feed</h2>
+            <p className="text-[11px] text-slate-500">Accounts voucher entries push instant Paid / Pending / Overdue alerts to assigned sales agents.</p>
+          </div>
+          <span className="text-[11px] font-mono text-slate-500">{tallyLogs.length} synced vouchers</span>
+        </div>
+        <div className="divide-y divide-slate-100">
+          {tallyLogs.slice(0, 6).map((log) => {
+            const agent = data.employees.find((e) => e.id === log.assignedAgentId);
+            return (
+              <div key={log.id} className="px-5 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="min-w-0">
+                  <div className="font-medium text-slate-900">
+                    {log.customerName} · <span className="font-mono text-slate-600">{log.voucherNumber}</span>
+                  </div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">
+                    {log.orderNumber} · Alerted <span className="font-medium text-slate-700">{agent?.name ?? 'Sales Agent'}</span> · {log.notes || log.ledgerName}
+                  </div>
+                </div>
+                <div className="text-right shrink-0">
+                  <div
+                    className={`font-semibold ${
+                      log.paymentStatus === 'Paid'
+                        ? 'text-emerald-700'
+                        : log.paymentStatus === 'Overdue'
+                        ? 'text-[#C8102E]'
+                        : 'text-amber-700'
+                    }`}
+                  >
+                    {log.paymentStatus}
+                    {log.amountInr > 0 && ` · ${formatInr(log.amountInr, true)}`}
+                  </div>
+                  <div className="font-mono text-[10px] text-slate-400">{log.syncedAt.slice(0, 10)}</div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Tally Voucher Entry Modal */}
+      {showTallyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleTallySync} className="w-full max-w-md rounded-lg bg-white border border-slate-200 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-base font-semibold text-slate-900">TallyPrime Payment Entry Sync</h2>
+              <button type="button" onClick={() => setShowTallyModal(false)} aria-label="Close Tally modal" className="text-slate-400 hover:text-slate-700">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              {tallyErr && <div className="rounded border border-red-200 bg-red-50 px-3 py-2 text-red-700">{tallyErr}</div>}
+              <div>
+                <label className="block font-medium text-slate-700 mb-1" htmlFor="tally-order">Target Sales Order *</label>
+                <select
+                  id="tally-order"
+                  value={tallyOrderId}
+                  onChange={(e) => setTallyOrderId(e.target.value)}
+                  className="h-9 w-full rounded-md border border-slate-300 bg-white px-2.5"
+                >
+                  {data.orders.map((o) => (
+                    <option key={o.id} value={o.id}>
+                      {o.orderNumber} — {o.customerName}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="tally-voucher">Tally Voucher No. *</label>
+                  <input
+                    id="tally-voucher"
+                    value={tallyVoucher}
+                    onChange={(e) => setTallyVoucher(e.target.value)}
+                    placeholder="TLY/RCPT/26-27/..."
+                    className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="tally-status">Payment Status</label>
+                  <select
+                    id="tally-status"
+                    value={tallyStatus}
+                    onChange={(e) => setTallyStatus(e.target.value as PaymentSyncStatus)}
+                    className="h-9 w-full rounded-md border border-slate-300 bg-white px-2.5"
+                  >
+                    <option value="Paid">Paid</option>
+                    <option value="Pending">Pending</option>
+                    <option value="Overdue">Overdue</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="tally-amt">Amount Received (₹)</label>
+                  <input
+                    id="tally-amt"
+                    type="number"
+                    value={tallyAmount}
+                    onChange={(e) => setTallyAmount(e.target.value)}
+                    placeholder="0 for overdue alert"
+                    className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="tally-due">Due Date</label>
+                  <input
+                    id="tally-due"
+                    type="date"
+                    value={tallyDueDate}
+                    onChange={(e) => setTallyDueDate(e.target.value)}
+                    className="h-9 w-full rounded-md border border-slate-300 px-2.5 font-mono"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1" htmlFor="tally-ledger">Tally Ledger Name</label>
+                <input
+                  id="tally-ledger"
+                  value={tallyLedger}
+                  onChange={(e) => setTallyLedger(e.target.value)}
+                  placeholder="e.g. Lodha Infra Projects — Worli"
+                  className="h-9 w-full rounded-md border border-slate-300 px-3"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1" htmlFor="tally-note">Accounts Remark</label>
+                <input
+                  id="tally-note"
+                  value={tallyNotes}
+                  onChange={(e) => setTallyNotes(e.target.value)}
+                  placeholder="e.g. Release dispatch gate pass / Follow up balance"
+                  className="h-9 w-full rounded-md border border-slate-300 px-3"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button type="button" onClick={() => setShowTallyModal(false)} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700">Cancel</button>
+              <button type="submit" className="h-9 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white">Sync & Push Alert</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {paymentOrder && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">

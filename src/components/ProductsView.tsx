@@ -1,15 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Plus, X, FileText, ExternalLink } from 'lucide-react';
-import type { Product, ProductCategory } from '../types';
+import { Search, Plus, X, FileText, ExternalLink, Calculator } from 'lucide-react';
+import type { DivisionFilter, Product, ProductCategory } from '../types';
 import { api, type ApiContext, type BootstrapPayload } from '../lib/api';
 import { filterProducts, formatInr } from '../lib/crmLogic';
 import { ProductMedia } from './MachinerySchematic';
+import { LiftCalculatorModal } from './LiftCalculatorModal';
 
 interface ProductsViewProps {
   data: BootstrapPayload;
+  activeDivision?: DivisionFilter;
   ctx: ApiContext;
   onRefresh: () => Promise<void>;
-  onQuoteProduct: (product: Product) => void;
+  onQuoteProduct: (product: Product, configNote?: string) => void;
 }
 
 const CATEGORIES: ('All' | ProductCategory)[] = [
@@ -26,11 +28,12 @@ const CATEGORIES: ('All' | ProductCategory)[] = [
   'Scrap Bar Straightening',
 ];
 
-export const ProductsView: React.FC<ProductsViewProps> = ({ data, ctx, onRefresh, onQuoteProduct }) => {
+export const ProductsView: React.FC<ProductsViewProps> = ({ data, activeDivision = 'All Divisions', ctx, onRefresh, onQuoteProduct }) => {
   const [category, setCategory] = useState<string>('All');
   const [query, setQuery] = useState('');
   const [activeProduct, setActiveProduct] = useState<Product | null>(null);
   const [showAdd, setShowAdd] = useState(false);
+  const [showCalc, setShowCalc] = useState(false);
 
   // Add/Edit state
   const [model, setModel] = useState('');
@@ -93,16 +96,26 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ data, ctx, onRefresh
             {data.products.length} configured models grounded in official Spartan India specifications (spartanindia.com).
           </p>
         </div>
-        {isAdmin && (
+        <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => setShowAdd(true)}
-            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26]"
+            onClick={() => setShowCalc(true)}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
           >
-            <Plus className="h-4 w-4" />
-            Add Machinery
+            <Calculator className="h-4 w-4 text-[#C8102E]" />
+            Lift Calculator
           </button>
-        )}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setShowAdd(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26]"
+            >
+              <Plus className="h-4 w-4" />
+              Add Machinery
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Category & Search Toolbar */}
@@ -402,6 +415,13 @@ export const ProductsView: React.FC<ProductsViewProps> = ({ data, ctx, onRefresh
           </form>
         </div>
       )}
+      <LiftCalculatorModal
+        open={showCalc}
+        onClose={() => setShowCalc(false)}
+        products={data.products}
+        defaultDivision={activeDivision === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery'}
+        onApplyProduct={(product, note) => onQuoteProduct(product, note)}
+      />
     </div>
   );
 };

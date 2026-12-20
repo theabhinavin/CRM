@@ -1,11 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, Search, X, PhoneCall, UserCheck, Calendar, AlertTriangle } from 'lucide-react';
-import type { Lead, LeadSource, LeadTemp, ModuleKey } from '../types';
+import { Plus, Search, X, PhoneCall, UserCheck, Calendar, AlertTriangle, ShieldAlert, Check, Trash2 } from 'lucide-react';
+import type { DivisionFilter, DivisionKey, Lead, LeadSource, LeadTemp, ModuleKey } from '../types';
 import { api, type ApiContext, type BootstrapPayload } from '../lib/api';
-import { formatInr } from '../lib/crmLogic';
+import { formatInr, getLeadDivision } from '../lib/crmLogic';
 
 interface LeadsViewProps {
   data: BootstrapPayload;
+  allData?: BootstrapPayload;
+  activeDivision?: DivisionFilter;
   ctx: ApiContext;
   onRefresh: () => Promise<void>;
   onNavigate: (mod: ModuleKey, entityId?: string) => void;
@@ -15,7 +17,8 @@ interface LeadsViewProps {
 const STAGES: Lead['status'][] = ['New', 'Contacted', 'Qualified', 'Quotation Sent', 'Negotiation', 'Converted', 'Lost'];
 const SOURCES: LeadSource[] = ['Website', 'WhatsApp', 'Phone', 'Email', 'IndiaMART', 'Dealer Referral', 'Exhibition', 'Manual'];
 
-export const LeadsView: React.FC<LeadsViewProps> = ({ data, ctx, onRefresh, onNavigate, onStartQuote }) => {
+export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivision = 'All Divisions', ctx, onRefresh, onNavigate, onStartQuote }) => {
+  const [activeTab, setActiveTab] = useState<'pipeline' | 'quarantine'>('pipeline');
   const [query, setQuery] = useState('');
   const [stageFilter, setStageFilter] = useState('All');
   const [scoreFilter, setScoreFilter] = useState('All');
@@ -34,9 +37,26 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, ctx, onRefresh, onNa
   const [productId, setProductId] = useState('p-spm100v');
   const [estimatedValueInr, setEstimatedValueInr] = useState('1850000');
   const [requirementSummary, setRequirementSummary] = useState('');
+  const [division, setDivision] = useState<DivisionKey>(
+    activeDivision === 'Fire Evacuation Lifts' ? 'Fire Evacuation Lifts' : 'Construction Machinery'
+  );
+  const [buildingFloors, setBuildingFloors] = useState('');
+  const [fireShaftSize, setFireShaftSize] = useState('');
+  const [nbcOccupancy, setNbcOccupancy] = useState('Commercial / IT Tower');
+  const [mastHeightM, setMastHeightM] = useState('');
+  const [rebarDiaMm, setRebarDiaMm] = useState('');
   const [formError, setFormError] = useState('');
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // IndiaMART AI Junk Screener modal state
+  const [showScreener, setShowScreener] = useState(false);
+  const [imCompany, setImCompany] = useState('');
+  const [imContact, setImContact] = useState('');
+  const [imPhone, setImPhone] = useState('');
+  const [imCity, setImCity] = useState('Mumbai');
+  const [imMsg, setImMsg] = useState('');
+  const [imResult, setImResult] = useState<{ isJunk: boolean; message: string } | null>(null);
 
   // Follow-up state inside detail drawer
   const [fuTitle, setFuTitle] = useState('');
@@ -83,6 +103,11 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, ctx, onRefresh, onNa
           productIds: productId ? [productId] : [],
           estimatedValueInr: Number(estimatedValueInr) || 0,
           requirementSummary,
+          division,
+          divisionDetails:
+            division === 'Fire Evacuation Lifts'
+              ? { buildingFloors: Number(buildingFloors) || undefined, fireShaftSize, nbcOccupancy }
+              : { mastHeightM: Number(mastHeightM) || undefined, rebarDiaMm },
           allowDuplicate,
         },
         ctx
@@ -144,29 +169,137 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, ctx, onRefresh, onNa
     ['sales_executive', 'sales_manager', 'branch_manager'].includes(e.role)
   );
 
+  const quarantinedList = ((allData ?? data).quarantinedLeads ?? []).filter((q) => q.status === 'Quarantined');
+
+  async function handleScreenSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!imCompany.trim() || !imMsg.trim()) return;
+    const res = await api.screenIndiaMartLead(
+      { companyName: imCompany, contactName: imContact, phone: imPhone, city: imCity, message: imMsg },
+      ctx
+    );
+    setImResult({
+      isJunk: res.isJunk,
+      message: res.isJunk
+        ? `Quarantined (${res.screening.confidenceScore}% junk confidence): ${res.screening.flagReason}`
+        : `Approved into ${res.screening.divisionGuess} pipeline (${res.screening.confidenceScore}% match)!`,
+    });
+    setImCompany('');
+    setImContact('');
+    setImPhone('');
+    setImMsg('');
+    await onRefresh();
+  }
+
   return (
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-4">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Lead Management</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            {data.leads.length} total enquiries · {data.leads.filter((l) => l.aiScore === 'High Intent' && l.status !== 'Converted').length} high-intent active · Duplicate check enabled
+            {data.leads.length} enquiries · {quarantinedList.length} blocked in IndiaMART AI Quarantine · {activeDivision}
           </p>
         </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setImResult(null);
+              setShowScreener(true);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+          >
+            <ShieldAlert className="h-4 w-4 text-[#C8102E]" />
+            Screen IndiaMART Lead
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setFormError('');
+              setDuplicateWarning(null);
+              setShowCreate(true);
+            }}
+            className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            New Lead
+          </button>
+        </div>
+      </div>
+
+      {/* Tabs: Pipeline vs AI IndiaMART Quarantine */}
+      <div className="inline-flex rounded-md border border-slate-200 bg-white p-0.5 text-xs">
         <button
           type="button"
-          onClick={() => {
-            setFormError('');
-            setDuplicateWarning(null);
-            setShowCreate(true);
-          }}
-          className="inline-flex h-9 items-center gap-1.5 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white hover:bg-[#A60D26] transition-colors whitespace-nowrap shrink-0"
+          onClick={() => setActiveTab('pipeline')}
+          className={`px-3.5 py-1.5 rounded font-medium ${activeTab === 'pipeline' ? 'bg-slate-900 text-white' : 'text-slate-600 hover:text-slate-900'}`}
         >
-          <Plus className="h-4 w-4" />
-          New Lead
+          Active Pipeline ({data.leads.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('quarantine')}
+          className={`px-3.5 py-1.5 rounded font-medium ${activeTab === 'quarantine' ? 'bg-[#C8102E] text-white' : 'text-slate-600 hover:text-slate-900'}`}
+        >
+          IndiaMART Junk Quarantine ({quarantinedList.length})
         </button>
       </div>
 
+      {activeTab === 'quarantine' ? (
+        <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900">AI IndiaMART Junk Filter — Pre-Pipeline Quarantine</h2>
+              <p className="text-[11px] text-slate-500">Irrelevant home-lift repairs, job seekers, scrap buyers, and incomplete enquiries are stopped before polluting the sales pipeline.</p>
+            </div>
+          </div>
+          {quarantinedList.length === 0 ? (
+            <div className="p-8 text-center text-sm text-slate-500">No blocked enquiries in quarantine. Use "Screen IndiaMART Lead" to test incoming leads.</div>
+          ) : (
+            <div className="divide-y divide-slate-100">
+              {quarantinedList.map((entry) => (
+                <div key={entry.id} className="p-4 flex flex-wrap items-start justify-between gap-4 text-xs">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-semibold text-slate-900">{entry.companyName}</span>
+                      <span className="text-slate-500">· {entry.contactName} ({entry.phone}) · {entry.city}</span>
+                    </div>
+                    <p className="text-slate-700 italic">&ldquo;{entry.message}&rdquo;</p>
+                    <div className="text-[11px] text-[#C8102E] font-medium">
+                      Blocked ({entry.confidenceScore}% junk confidence): {entry.flagReason}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.promoteQuarantinedLead(entry.id, ctx);
+                        await onRefresh();
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded border border-emerald-700 bg-white px-3 text-[11px] font-medium text-emerald-800 hover:bg-emerald-50"
+                    >
+                      <Check className="h-3.5 w-3.5" />
+                      Approve to Pipeline
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await api.discardQuarantinedLead(entry.id, ctx);
+                        await onRefresh();
+                      }}
+                      className="inline-flex h-8 items-center gap-1 rounded border border-slate-300 bg-white px-3 text-[11px] font-medium text-slate-600 hover:bg-red-50 hover:text-red-700"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Discard
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+      <>
       {/* Filters */}
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
@@ -247,7 +380,9 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, ctx, onRefresh, onNa
                       </td>
                       <td className="py-3 px-3 text-slate-600">
                         <div>{lead.source}</div>
-                        <div className="text-[11px] text-slate-400">{branch?.city ?? lead.city}</div>
+                        <div className="text-[11px] text-slate-400">
+                          {branch?.city ?? lead.city} · {getLeadDivision(lead, (allData ?? data).products) === 'Fire Evacuation Lifts' ? 'Fire Lift Div.' : 'Construction Div.'}
+                        </div>
                       </td>
                       <td className="py-3 px-3">
                         <select
@@ -369,6 +504,55 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, ctx, onRefresh, onNa
           })}
         </div>
       </div>
+      </>
+      )}
+
+      {/* AI IndiaMART Enquiry Screener Modal */}
+      {showScreener && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
+          <form onSubmit={handleScreenSubmit} className="w-full max-w-md rounded-lg bg-white border border-slate-200 shadow-xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
+              <h2 className="text-base font-semibold text-slate-900">Screen Incoming IndiaMART Lead</h2>
+              <button type="button" onClick={() => setShowScreener(false)} aria-label="Close screener" className="text-slate-400 hover:text-slate-700">
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3 text-xs">
+              {imResult && (
+                <div className={`rounded border px-3 py-2 font-medium ${imResult.isJunk ? 'border-red-200 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
+                  {imResult.message}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="im-comp">Company / Sender *</label>
+                  <input id="im-comp" value={imCompany} onChange={(e) => setImCompany(e.target.value)} placeholder="e.g. K Raheja Corp" className="h-9 w-full rounded-md border border-slate-300 px-3" />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="im-contact">Contact Name</label>
+                  <input id="im-contact" value={imContact} onChange={(e) => setImContact(e.target.value)} placeholder="e.g. Ravi Mehta" className="h-9 w-full rounded-md border border-slate-300 px-3" />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="im-phone">Phone</label>
+                  <input id="im-phone" value={imPhone} onChange={(e) => setImPhone(e.target.value)} placeholder="+91 98200..." className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono" />
+                </div>
+                <div>
+                  <label className="block font-medium text-slate-700 mb-1" htmlFor="im-city">City</label>
+                  <input id="im-city" value={imCity} onChange={(e) => setImCity(e.target.value)} className="h-9 w-full rounded-md border border-slate-300 px-3" />
+                </div>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 mb-1" htmlFor="im-msg">IndiaMART Enquiry Message *</label>
+                <textarea id="im-msg" rows={3} value={imMsg} onChange={(e) => setImMsg(e.target.value)} placeholder="Paste buyer enquiry message (e.g. 'Need home lift repair' or '2x SFL 150 Fire Evacuation Lift BOQ')" className="w-full rounded-md border border-slate-300 p-2.5" />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
+              <button type="button" onClick={() => setShowScreener(false)} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700">Close</button>
+              <button type="submit" className="h-9 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white">Run AI Screen</button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* Create Lead Modal */}
       {showCreate && (
@@ -467,6 +651,50 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, ctx, onRefresh, onNa
                   <label className="block font-medium text-slate-700 mb-1" htmlFor="lead-val">Estimated Value (₹)</label>
                   <input id="lead-val" type="number" value={estimatedValueInr} onChange={(e) => setEstimatedValueInr(e.target.value)} className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono" />
                 </div>
+              </div>
+              <div className="border-t border-slate-200 pt-3.5 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-slate-900">Business Division Form</span>
+                  <div className="inline-flex rounded border border-slate-300 overflow-hidden text-[11px]">
+                    {(['Construction Machinery', 'Fire Evacuation Lifts'] as DivisionKey[]).map((div) => (
+                      <button
+                        key={div}
+                        type="button"
+                        onClick={() => setDivision(div)}
+                        className={`px-2.5 py-1 font-medium ${division === div ? 'bg-slate-900 text-white' : 'bg-white text-slate-600'}`}
+                      >
+                        {div === 'Fire Evacuation Lifts' ? 'Fire Lift' : 'Construction'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                {division === 'Fire Evacuation Lifts' ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3 rounded-md border border-slate-200">
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Building Floors</label>
+                      <input type="number" value={buildingFloors} onChange={(e) => setBuildingFloors(e.target.value)} placeholder="e.g. 38" className="h-8 w-full rounded border border-slate-300 bg-white px-2.5 font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Fire Shaft Size</label>
+                      <input value={fireShaftSize} onChange={(e) => setFireShaftSize(e.target.value)} placeholder="2100×2400 mm" className="h-8 w-full rounded border border-slate-300 bg-white px-2.5 font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">NBC Occupancy</label>
+                      <input value={nbcOccupancy} onChange={(e) => setNbcOccupancy(e.target.value)} className="h-8 w-full rounded border border-slate-300 bg-white px-2.5" />
+                    </div>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 p-3 rounded-md border border-slate-200">
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Required Mast Height (m)</label>
+                      <input type="number" value={mastHeightM} onChange={(e) => setMastHeightM(e.target.value)} placeholder="e.g. 120" className="h-8 w-full rounded border border-slate-300 bg-white px-2.5 font-mono" />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] text-slate-600 mb-1">Max Rebar Dia (mm)</label>
+                      <input value={rebarDiaMm} onChange={(e) => setRebarDiaMm(e.target.value)} placeholder="e.g. 42 mm / 55 mm" className="h-8 w-full rounded border border-slate-300 bg-white px-2.5 font-mono" />
+                    </div>
+                  </div>
+                )}
               </div>
               <div>
                 <label className="block font-medium text-slate-700 mb-1" htmlFor="lead-req">Machinery Requirement Summary</label>

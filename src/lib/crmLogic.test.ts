@@ -7,6 +7,10 @@ import {
   findDuplicateLeads,
   buildCsv,
   filterProducts,
+  screenIndiaMartEnquiry,
+  calculateLiftSpec,
+  checkCorporateRateLock,
+  getProductDivision,
 } from './crmLogic';
 import type { Lead, Product } from '../types';
 
@@ -117,4 +121,83 @@ test('filterProducts filters by category and text search', () => {
   assert.equal(filterProducts(products, 'sbm', 'All').length, 1);
   assert.equal(filterProducts(products, '', 'Passenger & Material Hoists').length, 0);
   assert.equal(filterProducts(products, 'metro', 'Bar Bending Machines').length, 1);
+});
+
+test('screenIndiaMartEnquiry quarantines junk enquiries and approves genuine industrial leads', () => {
+  const junk = screenIndiaMartEnquiry({
+    companyName: 'Sharma Residence',
+    contactName: 'Ramesh',
+    phone: '9820112233',
+    message: 'Need small home lift repair for villa bungalow urgently',
+  });
+  assert.equal(junk.isJunk, true);
+
+  const spamJob = screenIndiaMartEnquiry({
+    companyName: 'Fresh Grad',
+    contactName: 'Kiran',
+    phone: '9988',
+    message: 'Looking for mechanical engineer job vacancy sending resume',
+  });
+  assert.equal(spamJob.isJunk, true);
+
+  const validFireLift = screenIndiaMartEnquiry({
+    companyName: 'K Raheja Corp',
+    contactName: 'Suresh Menon',
+    phone: '+91 98200 44556',
+    message: 'Need 2 units SFL 150 Fire Evacuation Lift for 42-floor commercial tower BOQ with Fire NOC',
+  });
+  assert.equal(validFireLift.isJunk, false);
+  assert.equal(validFireLift.divisionGuess, 'Fire Evacuation Lifts');
+});
+
+test('calculateLiftSpec sizes Fire Evacuation Lifts and Construction Hoists accurately', () => {
+  const fireSpec = calculateLiftSpec({
+    division: 'Fire Evacuation Lifts',
+    buildingHeightM: 120,
+    floors: 38,
+    payloadKg: 1500,
+  });
+  assert.equal(fireSpec.recommendedModel, 'SFL 150');
+  assert.equal(fireSpec.mastSectionsNeeded, 80);
+  assert.ok(fireSpec.estimatedTotalInr > 3650000);
+
+  const hoistHigh = calculateLiftSpec({
+    division: 'Construction Machinery',
+    buildingHeightM: 180,
+    floors: 56,
+    payloadKg: 2000,
+    twinCage: true,
+  });
+  assert.equal(hoistHigh.recommendedModel, 'SPM 200-200L');
+  assert.equal(hoistHigh.mastSectionsNeeded, 120);
+});
+
+test('checkCorporateRateLock flags discount cap breaches and below-contract pricing for L&T/Tata', () => {
+  const contracts = [
+    {
+      id: 'cc-lt',
+      accountName: 'L&T Construction',
+      aliases: ['Larsen', 'L&T'],
+      contractCode: 'SEI-RC-LT-2026',
+      validUntil: '2027-03-31',
+      maxDiscountPct: 2,
+      approverRole: 'super_admin' as const,
+      lockedRates: { 'SPM 100V': 1790000 },
+      notes: 'Master rate agreement',
+      active: true,
+    },
+  ];
+
+  const clean = checkCorporateRateLock(contracts, 'L&T Construction Ltd', [
+    { model: 'SPM 100V', unitPriceInr: 1850000, discountPct: 2 },
+  ]);
+  assert.equal(clean.requiresApproval, false);
+
+  const breach = checkCorporateRateLock(contracts, 'Larsen & Toubro Heavy Civil', [
+    { model: 'SPM 100V', unitPriceInr: 1700000, discountPct: 5 },
+  ]);
+  assert.equal(breach.requiresApproval, true);
+  assert.equal(breach.violations.length, 2);
+  assert.equal(getProductDivision({ category: 'Fire Evacuation Lifts' }), 'Fire Evacuation Lifts');
+  assert.equal(getProductDivision({ category: 'Bar Bending Machines' }), 'Construction Machinery');
 });

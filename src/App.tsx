@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   LayoutDashboard,
   Users,
@@ -19,9 +19,16 @@ import {
   Menu,
   X,
 } from 'lucide-react';
-import type { Lead, ModuleKey, Product, RoleKey } from './types';
+import type { DivisionFilter, Lead, ModuleKey, Product, RoleKey } from './types';
 import { api, type ApiContext, type BootstrapPayload } from './lib/api';
-import { canAccessModule } from './lib/crmLogic';
+import {
+  calculateDashboardMetrics,
+  canAccessModule,
+  getLeadDivision,
+  getOrderDivision,
+  getProductDivision,
+  getQuoteDivision,
+} from './lib/crmLogic';
 import { DashboardView } from './components/DashboardView';
 import { LeadsView } from './components/LeadsView';
 import { CustomersView } from './components/CustomersView';
@@ -84,12 +91,14 @@ export default function App() {
   const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
   const [focusEntityId, setFocusEntityId] = useState<string | undefined>(undefined);
   const [roleKey, setRoleKey] = useState<RoleKey>('super_admin');
+  const [divisionFilter, setDivisionFilter] = useState<DivisionFilter>('All Divisions');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [aiDrawerOpen, setAiDrawerOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
 
   const [quotePrefillLead, setQuotePrefillLead] = useState<Lead | null>(null);
   const [quotePrefillProduct, setQuotePrefillProduct] = useState<Product | null>(null);
+  const [quotePrefillNote, setQuotePrefillNote] = useState('');
 
   const fetchBootstrap = useCallback(async () => {
     try {
@@ -120,6 +129,35 @@ export default function App() {
     setMobileNavOpen(false);
     setAiDrawerOpen(false);
   }
+
+  const isExecRole = roleKey === 'super_admin' || roleKey === 'management';
+  const effectiveDivision: DivisionFilter = isExecRole ? divisionFilter : divisionFilter;
+
+  const scopedData = useMemo<BootstrapPayload | null>(() => {
+    if (!data) return null;
+    if (effectiveDivision === 'All Divisions') return data;
+    const products = data.products.filter((p) => getProductDivision(p) === effectiveDivision);
+    const leads = data.leads.filter((l) => getLeadDivision(l, data.products) === effectiveDivision);
+    const quotations = data.quotations.filter((q) => getQuoteDivision(q, data.products) === effectiveDivision);
+    const orders = data.orders.filter((o) => getOrderDivision(o, data.products) === effectiveDivision);
+    const machines = data.machines.filter((m) =>
+      effectiveDivision === 'Fire Evacuation Lifts'
+        ? m.category === 'Fire Evacuation Lifts'
+        : m.category !== 'Fire Evacuation Lifts'
+    );
+    const nextDb = {
+      ...data,
+      products,
+      leads,
+      quotations,
+      orders,
+      machines,
+    };
+    return {
+      ...nextDb,
+      metrics: calculateDashboardMetrics(nextDb),
+    };
+  }, [data, effectiveDivision]);
 
   function handleRoleChange(nextRole: RoleKey) {
     setRoleKey(nextRole);
@@ -271,12 +309,23 @@ export default function App() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
+            <select
+              aria-label="Active business division"
+              value={divisionFilter}
+              onChange={(e) => setDivisionFilter(e.target.value as DivisionFilter)}
+              className="hidden md:block h-9 rounded-md border border-slate-300 bg-white px-2.5 text-xs font-medium text-slate-700 max-w-[185px]"
+            >
+              {isExecRole && <option value="All Divisions">All Divisions</option>}
+              <option value="Construction Machinery">Construction Machinery</option>
+              <option value="Fire Evacuation Lifts">Fire Evacuation Lifts</option>
+            </select>
+
             <select
               aria-label="Active workspace role"
               value={roleKey}
               onChange={(e) => handleRoleChange(e.target.value as RoleKey)}
-              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs font-medium text-slate-700 max-w-[132px] sm:max-w-[165px]"
+              className="h-9 rounded-md border border-slate-300 bg-white px-2 text-xs font-medium text-slate-700 max-w-[132px] sm:max-w-[160px]"
             >
               {data.roles.map((r) => (
                 <option key={r.key} value={r.key}>{r.label}</option>
@@ -348,99 +397,112 @@ export default function App() {
 
         {/* Active Module Viewport */}
         <main className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
-          {activeModule === 'dashboard' && (
-            <DashboardView data={data} onNavigate={handleNavigate} />
-          )}
-          {activeModule === 'leads' && (
-            <LeadsView
-              data={data}
-              ctx={ctx}
-              onRefresh={fetchBootstrap}
-              onNavigate={handleNavigate}
-              onStartQuote={(lead) => {
-                setQuotePrefillLead(lead);
-                setQuotePrefillProduct(null);
-                handleNavigate('quotations');
-              }}
-            />
-          )}
-          {activeModule === 'customers' && (
-            <CustomersView
-              data={data}
-              ctx={ctx}
-              initialCustomerId={focusEntityId}
-              onRefresh={fetchBootstrap}
-              onNavigate={handleNavigate}
-            />
-          )}
-          {activeModule === 'products' && (
-            <ProductsView
-              data={data}
-              ctx={ctx}
-              onRefresh={fetchBootstrap}
-              onQuoteProduct={(product) => {
-                setQuotePrefillProduct(product);
-                setQuotePrefillLead(null);
-                handleNavigate('quotations');
-              }}
-            />
-          )}
-          {activeModule === 'quotations' && (
-            <QuotationsView
-              data={data}
-              ctx={ctx}
-              prefillLead={quotePrefillLead}
-              prefillProduct={quotePrefillProduct}
-              onClearPrefill={() => {
-                setQuotePrefillLead(null);
-                setQuotePrefillProduct(null);
-              }}
-              onRefresh={fetchBootstrap}
-            />
-          )}
-          {activeModule === 'orders' && (
-            <OrdersView data={data} ctx={ctx} onRefresh={fetchBootstrap} />
-          )}
-          {activeModule === 'calls' && (
-            <CallIntelligenceView
-              data={data}
-              ctx={ctx}
-              initialFocusId={focusEntityId}
-              onRefresh={fetchBootstrap}
-              onNavigate={handleNavigate}
-            />
-          )}
-          {activeModule === 'service' && (
-            <ServiceView data={data} ctx={ctx} onRefresh={fetchBootstrap} />
-          )}
-          {activeModule === 'machines' && (
-            <MachinesView data={data} ctx={ctx} onRefresh={fetchBootstrap} />
-          )}
-          {activeModule === 'inventory' && (
-            <InventoryView data={data} ctx={ctx} onRefresh={fetchBootstrap} />
-          )}
-          {activeModule === 'team' && (
-            <TeamDealersView data={data} ctx={ctx} onRefresh={fetchBootstrap} />
-          )}
-          {activeModule === 'reports' && <ReportsView data={data} />}
-          {activeModule === 'admin' && (
-            <AdminView data={data} ctx={ctx} onRefresh={fetchBootstrap} />
-          )}
-          {activeModule === 'portal' && (
-            <CustomerPortalView
-              data={data}
-              ctx={ctx}
-              customerId={activeEmployee?.linkedCustomerId ?? 'cust-abc'}
-              onRefresh={fetchBootstrap}
-            />
-          )}
-          {activeModule === 'spartan-ai' && (
-            <SpartanAiView
-              data={data}
-              ctx={ctx}
-              onNavigate={handleNavigate}
-              onRefresh={fetchBootstrap}
-            />
+          {scopedData && (
+            <>
+              {activeModule === 'dashboard' && (
+                <DashboardView data={scopedData} onNavigate={handleNavigate} />
+              )}
+              {activeModule === 'leads' && (
+                <LeadsView
+                  data={scopedData}
+                  allData={data}
+                  activeDivision={effectiveDivision}
+                  ctx={ctx}
+                  onRefresh={fetchBootstrap}
+                  onNavigate={handleNavigate}
+                  onStartQuote={(lead) => {
+                    setQuotePrefillLead(lead);
+                    setQuotePrefillProduct(null);
+                    setQuotePrefillNote('');
+                    handleNavigate('quotations');
+                  }}
+                />
+              )}
+              {activeModule === 'customers' && (
+                <CustomersView
+                  data={scopedData}
+                  ctx={ctx}
+                  initialCustomerId={focusEntityId}
+                  onRefresh={fetchBootstrap}
+                  onNavigate={handleNavigate}
+                />
+              )}
+              {activeModule === 'products' && (
+                <ProductsView
+                  data={scopedData}
+                  activeDivision={effectiveDivision}
+                  ctx={ctx}
+                  onRefresh={fetchBootstrap}
+                  onQuoteProduct={(product, configNote) => {
+                    setQuotePrefillProduct(product);
+                    setQuotePrefillLead(null);
+                    setQuotePrefillNote(configNote ?? '');
+                    handleNavigate('quotations');
+                  }}
+                />
+              )}
+              {activeModule === 'quotations' && (
+                <QuotationsView
+                  data={scopedData}
+                  allProducts={data.products}
+                  activeDivision={effectiveDivision}
+                  ctx={ctx}
+                  prefillLead={quotePrefillLead}
+                  prefillProduct={quotePrefillProduct}
+                  prefillNote={quotePrefillNote}
+                  onClearPrefill={() => {
+                    setQuotePrefillLead(null);
+                    setQuotePrefillProduct(null);
+                    setQuotePrefillNote('');
+                  }}
+                  onRefresh={fetchBootstrap}
+                />
+              )}
+              {activeModule === 'orders' && (
+                <OrdersView data={scopedData} ctx={ctx} onRefresh={fetchBootstrap} />
+              )}
+              {activeModule === 'calls' && (
+                <CallIntelligenceView
+                  data={scopedData}
+                  ctx={ctx}
+                  initialFocusId={focusEntityId}
+                  onRefresh={fetchBootstrap}
+                  onNavigate={handleNavigate}
+                />
+              )}
+              {activeModule === 'service' && (
+                <ServiceView data={scopedData} ctx={ctx} onRefresh={fetchBootstrap} />
+              )}
+              {activeModule === 'machines' && (
+                <MachinesView data={scopedData} ctx={ctx} onRefresh={fetchBootstrap} />
+              )}
+              {activeModule === 'inventory' && (
+                <InventoryView data={scopedData} ctx={ctx} onRefresh={fetchBootstrap} />
+              )}
+              {activeModule === 'team' && (
+                <TeamDealersView data={scopedData} ctx={ctx} onRefresh={fetchBootstrap} />
+              )}
+              {activeModule === 'reports' && <ReportsView data={scopedData} />}
+              {activeModule === 'admin' && (
+                <AdminView data={scopedData} ctx={ctx} onRefresh={fetchBootstrap} />
+              )}
+              {activeModule === 'portal' && (
+                <CustomerPortalView
+                  data={data}
+                  ctx={ctx}
+                  customerId={activeEmployee?.linkedCustomerId ?? 'cust-abc'}
+                  onRefresh={fetchBootstrap}
+                />
+              )}
+              {activeModule === 'spartan-ai' && (
+                <SpartanAiView
+                  data={data}
+                  ctx={ctx}
+                  onNavigate={handleNavigate}
+                  onRefresh={fetchBootstrap}
+                />
+              )}
+            </>
           )}
         </main>
       </div>

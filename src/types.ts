@@ -9,6 +9,10 @@ export type RoleKey =
   | 'dealer'
   | 'customer';
 
+export type DivisionKey = 'Construction Machinery' | 'Fire Evacuation Lifts';
+export type DivisionFilter = 'All Divisions' | DivisionKey;
+export type PaymentSyncStatus = 'Paid' | 'Pending' | 'Overdue';
+
 export type ModuleKey =
   | 'dashboard'
   | 'leads'
@@ -172,6 +176,15 @@ export interface Lead {
   requirementSummary: string;
   nextFollowUpDate?: string;
   convertedCustomerId?: string;
+  division?: DivisionKey;
+  divisionDetails?: {
+    buildingFloors?: number;
+    fireShaftSize?: string;
+    nbcOccupancy?: string;
+    mastHeightM?: number;
+    slabAreaSqFt?: number;
+    rebarDiaMm?: string;
+  };
   createdAt: string;
   updatedAt: string;
 }
@@ -215,6 +228,7 @@ export interface Product {
   relatedSpareIds: string[];
   brochureName: string;
   specSourceUrl: string;
+  division?: DivisionKey;
   active: boolean;
 }
 
@@ -254,6 +268,10 @@ export interface Quotation {
   createdAt: string;
   updatedAt: string;
   approvalBy?: string;
+  division?: DivisionKey;
+  rateLockContractId?: string;
+  rateLockBreach?: boolean;
+  rateLockReason?: string;
 }
 
 export type OrderStage =
@@ -293,6 +311,11 @@ export interface Order {
   expectedDeliveryDate: string;
   orderDate: string;
   monthKey: string; // e.g. '2026-12'
+  division?: DivisionKey;
+  paymentStatus?: PaymentSyncStatus;
+  tallyVoucherNo?: string;
+  dueDate?: string;
+  lastTallySyncAt?: string;
 }
 
 export interface Machine {
@@ -448,6 +471,53 @@ export interface CrmNotification {
   severity: 'info' | 'warning' | 'critical';
   timestamp: string;
   read: boolean;
+  recipientAgentId?: string;
+  division?: DivisionKey;
+}
+
+export interface TallySyncEntry {
+  id: string;
+  orderId: string;
+  orderNumber: string;
+  customerName: string;
+  assignedAgentId: string;
+  voucherNumber: string;
+  ledgerName: string;
+  amountInr: number;
+  paymentStatus: PaymentSyncStatus;
+  dueDate?: string;
+  syncedBy: string;
+  syncedAt: string;
+  notes?: string;
+}
+
+export interface JunkLeadEntry {
+  id: string;
+  source: 'IndiaMART' | 'Website' | 'WhatsApp';
+  companyName: string;
+  contactName: string;
+  phone: string;
+  city: string;
+  message: string;
+  divisionGuess: DivisionKey;
+  confidenceScore: number;
+  flagReason: string;
+  signals: string[];
+  status: 'Quarantined' | 'Approved' | 'Discarded';
+  receivedAt: string;
+}
+
+export interface CorporateRateContract {
+  id: string;
+  accountName: string;
+  aliases: string[];
+  contractCode: string;
+  validUntil: string;
+  maxDiscountPct: number;
+  approverRole: 'super_admin' | 'management';
+  lockedRates: Record<string, number>; // product model -> locked ex-GST unit price
+  notes: string;
+  active: boolean;
 }
 
 export interface CrmDatabase {
@@ -468,6 +538,9 @@ export interface CrmDatabase {
   calls: CallRecord[];
   auditLogs: AuditLog[];
   notifications: CrmNotification[];
+  tallySyncLogs?: TallySyncEntry[];
+  quarantinedLeads?: JunkLeadEntry[];
+  corporateContracts?: CorporateRateContract[];
 }
 
 export interface DashboardMetrics {
