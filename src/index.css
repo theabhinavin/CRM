@@ -1,0 +1,61 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Barlow", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+  --color-spartan-crimson: #C8102E;
+  --color-spartan-crimson-dark: #A60D26;
+  --color-spartan-graphite: #0F141C;
+  --color-spartan-slate: #1C2431;
+}
+
+@layer base {
+  html, body {
+    font-family: var(--font-sans);
+    background-color: #F7F8FA;
+    color: #111827;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars for enterprise data panels */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 20, 28, 0.16);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(15, 20, 28, 0.28);
+}
+
+@media print {
+  aside, header, .no-print, #spartan-ai-fab {
+    display: none !important;
+  }
+  main {
+    padding: 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+  }
+  .print-only-sheet {
+    border: none !important;
+    box-shadow: none !important;
+  }
+}
