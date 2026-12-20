@@ -154,7 +154,7 @@ export const AdminView: React.FC<AdminProps> = ({ data, ctx, onRefresh }) => {
         <div className="space-y-4">
           <div className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100 text-xs">
             {[
-              { name: 'AI Intelligence & Voice (Spartan AI)', state: 'Integrated via server-side Gemini API', note: 'Function-calling assistant, Hinglish/Hindi/English Kore TTS voice, and call audio transcription.' },
+              { name: 'AI Intelligence & Voice (Spartan AI)', state: 'Integrated with the CRM AI service', note: 'Function-calling assistant, Hinglish/Hindi/English Kore TTS voice, and call audio transcription.' },
               { name: 'Persistent Relational Store & Migrations', state: 'Active (atomic JSON store + PostgreSQL DDL)', note: 'Full PostgreSQL schema migration included at migrations/001_initial_schema.sql.' },
               { name: 'Telephony / VoIP SIP Recording', state: 'Integration layer ready', note: 'Configure Exotel / Knowlarity / Twilio webhook credentials in production server env for carrier-level call recording.' },
               { name: 'WhatsApp Business & IndiaMART Leads', state: 'API ingestion ready', note: 'Route incoming campaign webhooks to POST /api/leads with source="WhatsApp" or "IndiaMART".' },
