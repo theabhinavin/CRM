@@ -11,13 +11,13 @@ export const ProductMedia: React.FC<Props> = ({ product, className = 'aspect-[4/
 
   if (product.imageUrl && !failed) {
     return (
-      <div className={`relative overflow-hidden bg-[#EBEEF2] ${className}`}>
+      <div className={`relative overflow-hidden bg-white ${className}`}>
         <img
           src={product.imageUrl}
           alt={`${product.model} — ${product.name}`}
           referrerPolicy="no-referrer"
           onError={() => setFailed(true)}
-          className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+          className="h-full w-full object-contain p-1 transition-transform duration-300 group-hover:scale-[1.03]"
         />
       </div>
     );

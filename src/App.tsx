@@ -1,3 +1,5 @@
+import { applyBrand } from './lib/brand';
+import { SalesDesk } from './components/SalesDesk';
 import { withDemoData } from './lib/demo';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
@@ -104,7 +106,7 @@ export default function App() {
   const fetchBootstrap = useCallback(async () => {
     try {
       const payload = await api.bootstrap();
-      const demo = withDemoData(payload);
+      const demo = withDemoData(applyBrand(payload));
       const receipts = JSON.parse(sessionStorage.getItem('spartan.receipts') ?? '[]');
       demo.notifications = [...receipts, ...demo.notifications].sort((a, b) => b.timestamp.localeCompare(a.timestamp));
       setData(demo);
@@ -225,28 +227,24 @@ export default function App() {
 
       {/* Left Sidebar Navigation */}
       <aside
-        className={`fixed inset-y-0 left-0 z-50 w-[248px] bg-[#0F141C] text-slate-300 flex flex-col transition-transform duration-200 lg:static lg:translate-x-0 ${
+        className={`fixed inset-y-0 left-0 z-50 w-[248px] bg-[#0C1A2E] text-slate-300 flex flex-col transition-transform duration-200 lg:sticky lg:top-0 lg:h-dvh lg:shrink-0 lg:translate-x-0 ${
           mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
         }`}
       >
-        <div className="flex h-16 items-center justify-between px-5 border-b border-slate-800 shrink-0">
+        <div className="flex h-16 items-center justify-between px-5 bg-white border-b-[3px] border-[#FFC107] shrink-0">
           <button
             type="button"
             onClick={() => handleNavigate(roleKey === 'customer' ? 'portal' : 'dashboard')}
             className="flex items-center gap-2.5 text-left"
           >
-            <div className="h-7 w-7 rounded bg-[#C8102E] flex items-center justify-center font-display font-bold text-white text-base leading-none shrink-0">
-              S
-            </div>
-            <span className="font-display text-lg font-bold tracking-tight text-white whitespace-nowrap">
-              Spartan CRM
-            </span>
+            <img src="/spartan/logo.png" alt="Spartan India" className="h-14 w-auto" />
+            <span className="border-l border-slate-200 pl-3 text-lg font-bold text-[#074e8d]">CRM</span>
           </button>
           <button
             type="button"
             onClick={() => setMobileNavOpen(false)}
             aria-label="Close navigation"
-            className="lg:hidden text-slate-400 hover:text-white"
+            className="lg:hidden text-slate-600 hover:text-slate-950"
           >
             <X className="h-5 w-5" />
           </button>
@@ -260,7 +258,7 @@ export default function App() {
             if (visibleItems.length === 0) return null;
             return (
               <div key={group.label}>
-                <div className="px-3 mb-1.5 text-[11px] font-medium text-slate-500">
+                <div className="px-3 mb-1.5 text-[11px] font-semibold tracking-wide text-slate-400">
                   {group.label}
                 </div>
                 <div className="space-y-0.5">
@@ -274,7 +272,7 @@ export default function App() {
                         onClick={() => handleNavigate(item.key)}
                         className={`w-full flex items-center gap-2.5 rounded-md px-3 py-2 text-[13px] font-medium transition-colors whitespace-nowrap ${
                           active
-                            ? 'bg-[#C8102E] text-white'
+                            ? 'bg-[#074e8d] text-white shadow-[inset_3px_0_0_#FFC107]'
                             : 'text-slate-300 hover:bg-slate-800/80 hover:text-white'
                         }`}
                       >
@@ -290,7 +288,7 @@ export default function App() {
         </nav>
 
         <div className="border-t border-slate-800 px-4 py-3.5 text-[11px] text-slate-400 shrink-0">
-          <div className="font-medium text-slate-200 truncate">{activeEmployee?.name}</div>
+          <div className="font-semibold text-white text-sm truncate">{activeEmployee?.name}</div>
           <div className="truncate">{activeEmployee?.designation}</div>
         </div>
       </aside>
@@ -410,7 +408,11 @@ export default function App() {
           {scopedData && (
             <>
               {activeModule === 'dashboard' && (
-                <DashboardView data={scopedData} onNavigate={handleNavigate} />
+                <>
+                  {['super_admin', 'management', 'sales_manager', 'branch_manager'].includes(roleKey) &&
+                    <SalesDesk data={scopedData} />}
+                  <DashboardView data={scopedData} onNavigate={handleNavigate} />
+                </>
               )}
               {activeModule === 'leads' && (
                 <LeadsView

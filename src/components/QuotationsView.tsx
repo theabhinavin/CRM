@@ -354,7 +354,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                     <div key={`${item.productId}-${idx}`} className="grid grid-cols-12 items-center gap-2 p-3">
                       <div className="col-span-5 flex items-center gap-2.5 min-w-0">
                         {item.imageUrl ? (
-                          <img src={item.imageUrl} alt={item.model} className="h-10 w-14 rounded object-cover border border-slate-200 shrink-0" />
+                          <img src={item.imageUrl} alt={item.model} className="h-10 w-14 rounded object-contain border border-slate-200 shrink-0" />
                         ) : (
                           <div className="h-10 w-14 rounded bg-slate-100 border border-slate-200 flex items-center justify-center text-[10px] font-mono text-slate-500 shrink-0">CAD</div>
                         )}
@@ -463,17 +463,15 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
               <div className="flex items-start justify-between border-b-2 border-[#C8102E] pb-4">
                 <div>
                   <div className="font-display text-2xl font-bold tracking-tight text-slate-900">
-                    {getQuoteDivision(activeQuote, allProducts ?? data.products) === 'Fire Evacuation Lifts'
-                      ? 'SPARTAN FIRE EVACUATION SYSTEMS'
-                      : 'SPARTAN ENGINEERING INDUSTRIES'}
+                    <img src="/spartan/logo.png" alt="Spartan India" className="h-14 w-auto" />
                   </div>
                   <div className="text-[11px] font-medium text-[#C8102E] mt-0.5">
                     {getQuoteDivision(activeQuote, allProducts ?? data.products) === 'Fire Evacuation Lifts'
                       ? 'Division: Fire Evacuation Lifts · IS 15259 / NBC 2016 Part 4 Compliant Proposal'
                       : 'Division: Construction Machinery · IS 1273 / CE Certified Equipment Proposal'}
                   </div>
-                  <div className="text-slate-500 mt-1">Spartan House, Sakinaka, Andheri-Kurla Rd, Mumbai 400072 · +91 22 4055 0226</div>
-                  <div className="text-slate-500">espartan@spartanindia.com · www.spartanindia.com</div>
+                  <div className="text-slate-500 mt-1">Mumbai, India · 1800 3000 0150</div>
+                  <div className="text-slate-500">marketing@spartanindia.com · www.spartanindia.com</div>
                 </div>
                 <div className="text-right">
                   <div className="font-mono text-sm font-semibold text-slate-900">{activeQuote.quoteNumber}</div>
@@ -510,7 +508,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
                     <tr key={i}>
                       <td className="py-3 px-3 flex items-center gap-3">
                         {it.imageUrl && (
-                          <img src={it.imageUrl} alt={it.model} className="h-12 w-16 rounded object-cover border border-slate-200 shrink-0" />
+                          <img src={it.imageUrl} alt={it.model} className="h-12 w-16 rounded object-contain border border-slate-200 shrink-0" />
                         )}
                         <div>
                           <div className="font-semibold text-slate-900">{it.model} — {it.name}</div>

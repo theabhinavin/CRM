@@ -13,14 +13,16 @@ const additionalContracts: CorporateRateContract[] = [
 }));
 
 const inquiries = [
-  ['Raj Infra', 'Raj Gupta', 'Lucknow', 'Need hoist for 12 floors', 'Confirm project budget', 56],
-  ['Shree Buildtech', 'Nisha Shah', 'Surat', 'Need mast bolt under ₹500', 'Low budget / spare query', 93],
-  ['J. Kumar Infraprojects', 'Aman Rao', 'Pune', 'Fire lift for new tower', 'Confirm shaft dimensions', 61],
+  ['IndiaMART', 'Raj Infra', 'Raj Gupta', 'Lucknow', 'Need hoist for 12 floors', 'Confirm project budget', 56],
+  ['IndiaMART', 'Shree Buildtech', 'Nisha Shah', 'Surat', 'Need mast bolt under ₹500', 'Low budget / spare query', 93],
+  ['IndiaMART', 'J. Kumar Infraprojects', 'Aman Rao', 'Pune', 'Fire lift for new tower', 'Confirm shaft dimensions', 61],
+  ['WhatsApp', 'Navi Buildworks', 'V. Rao', 'Mumbai', 'Need a hoist for a new project', 'Confirm capacity', 54],
+  ['Website', 'Metro Civil', 'R. Jain', 'Delhi', 'Looking for openings in sales', 'Recruitment enquiry', 98],
 ] as const;
 
 export function withDemoData(data: BootstrapPayload): BootstrapPayload {
-  const samples = inquiries.map(([companyName, contactName, city, message, flagReason, confidenceScore], index) => ({
-    id: 'sample-' + index, source: 'IndiaMART' as const, companyName, contactName, city,
+  const samples = inquiries.map(([source, companyName, contactName, city, message, flagReason, confidenceScore], index) => ({
+    id: 'sample-' + index, source, companyName, contactName, city,
     message, phone: '+91 90000 1200' + index, confidenceScore, flagReason, signals: [flagReason],
     divisionGuess: index === 2 ? 'Fire Evacuation Lifts' as const : 'Construction Machinery' as const,
     status: 'Quarantined' as const, receivedAt: '2026-12-20T10:00:00',

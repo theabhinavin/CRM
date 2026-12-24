@@ -217,7 +217,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Lead Management</h1>
           <p className="text-sm text-slate-500 mt-0.5">
-            {data.leads.length} enquiries · {quarantinedList.length} blocked in IndiaMART AI Quarantine · {activeDivision}
+            {data.leads.length} enquiries · {quarantinedList.length} held for review · {activeDivision}
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -261,7 +261,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
           onClick={() => setActiveTab('quarantine')}
           className={`px-3.5 py-1.5 rounded font-medium ${activeTab === 'quarantine' ? 'bg-[#C8102E] text-white' : 'text-slate-600 hover:text-slate-900'}`}
         >
-          IndiaMART Pre-Screening (Junk Filter) ({quarantinedList.length})
+          Online Lead Review ({quarantinedList.length})
         </button>
       </div>
 
@@ -269,7 +269,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
         <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
           <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
             <div>
-              <h2 className="text-sm font-semibold text-slate-900">AI IndiaMART Junk Filter — Pre-Pipeline Quarantine</h2>
+              <h2 className="text-sm font-semibold text-slate-900">Flagged enquiries · IndiaMART, WhatsApp & Website (demo)</h2>
               <p className="text-[11px] text-slate-500">Irrelevant home-lift repairs, job seekers, scrap buyers, and incomplete enquiries are stopped before polluting the sales pipeline.</p>
             </div>
           </div>
@@ -281,6 +281,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                 <div key={entry.id} className="p-4 flex flex-wrap items-start justify-between gap-4 text-xs">
                   <div className="space-y-1 min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded bg-blue-50 px-2 py-1 text-blue-800">{entry.source}</span>
                       <span className="font-semibold text-slate-900">{entry.companyName}</span>
                       <span className="text-slate-500">· {entry.contactName} ({entry.phone}) · {entry.city}</span>
                     </div>
@@ -299,7 +300,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                           await api.createLead({
                             companyName: entry.companyName, contactName: entry.contactName,
                             phone: entry.phone, city: entry.city, branchId: actorBranch,
-                            source: 'IndiaMART', division: entry.divisionGuess, productIds: [],
+                            source: entry.source, division: entry.divisionGuess, productIds: [],
                             requirementSummary: entry.message, temperature: 'Warm', priority: 'Normal',
                           }, ctx);
                         } else await api.promoteQuarantinedLead(entry.id, ctx);
