@@ -1,3 +1,5 @@
+import { DemoLogin } from './components/DemoLogin';
+import { previewScope, withTransfers, type Transfers } from './lib/workspaceDemo';
 import { applyBrand } from './lib/brand';
 import { SalesDesk } from './components/SalesDesk';
 import { withDemoData } from './lib/demo';
@@ -87,7 +89,13 @@ const NAV_GROUPS: {
 ];
 
 export default function App() {
-  const [data, setData] = useState<BootstrapPayload | null>(null);
+  const [payloadData, setData] = useState<BootstrapPayload | null>(null);
+  const [login, setLogin] = useState(false);
+  const [personId, setPersonId] = useState('');
+  const [transfers, setTransfers] = useState<Transfers>({});
+  const person = payloadData?.employees.find(e => e.id === personId);
+  const data = useMemo(() => payloadData && previewScope(withTransfers(payloadData, transfers), person),
+    [payloadData, transfers, person]);
   const [loading, setLoading] = useState(true);
   const [loadErr, setLoadErr] = useState('');
 
@@ -123,7 +131,7 @@ export default function App() {
   }, [fetchBootstrap]);
 
   const activeEmployee =
-    data?.employees.find((e) => e.role === roleKey) ?? data?.employees[0];
+    person ?? data?.employees.find((e) => e.role === roleKey) ?? data?.employees[0];
   const ctx: ApiContext = {
     actorId: activeEmployee?.id ?? 'emp-admin',
     role: roleKey,
@@ -210,6 +218,10 @@ export default function App() {
     );
   }
 
+  if (login) return <DemoLogin employees={data.employees}
+    onCancel={() => { setLogin(false); setPersonId(''); setRoleKey('super_admin'); }}
+    onEnter={e => { setPersonId(e.id); setRoleKey(e.role); setLogin(false); }} />;
+
   const unreadCount = data.notifications.filter((n) => !n.read).length;
   const activeNavLabel =
     NAV_GROUPS.flatMap((g) => g.items).find((i) => i.key === activeModule)?.label ?? 'Dashboard';
@@ -290,6 +302,11 @@ export default function App() {
         <div className="border-t border-slate-800 px-4 py-3.5 text-[11px] text-slate-400 shrink-0">
           <div className="font-semibold text-white text-sm truncate">{activeEmployee?.name}</div>
           <div className="truncate">{activeEmployee?.designation}</div>
+          <button className="text-xs text-sky-200 underline mt-2" onClick={() => {
+            handleNavigate('dashboard'); setDivisionFilter('All Divisions'); setNotifOpen(false);
+            setQuotePrefillLead(null); setQuotePrefillProduct(null); setQuotePrefillNote('');
+            setLogin(true);
+          }}>{person ? 'Sign out' : 'Demo login'}</button>
         </div>
       </aside>
 
@@ -314,7 +331,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
-            <select
+            {person ? <span className="text-xs text-sky-800 max-w-28 truncate">{person.name}</span> : <select
               aria-label="Active workspace role"
               value={roleKey}
               onChange={(e) => handleRoleChange(e.target.value as RoleKey)}
@@ -323,7 +340,7 @@ export default function App() {
               {data.roles.map((r) => (
                 <option key={r.key} value={r.key}>{r.label}</option>
               ))}
-            </select>
+            </select>}
 
             <div className="relative">
               <button
@@ -404,13 +421,18 @@ export default function App() {
         </header>
 
         {/* Active Module Viewport */}
-        <main key={roleKey + effectiveDivision} className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+        <main key={roleKey + personId + effectiveDivision} className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
           {scopedData && (
             <>
               {activeModule === 'dashboard' && (
                 <>
                   {['super_admin', 'management', 'sales_manager', 'branch_manager'].includes(roleKey) &&
-                    <SalesDesk data={scopedData} />}
+                    <SalesDesk data={scopedData} branch={person?.role === 'branch_manager' ? person.branchId : undefined}
+                      onTransfer={(ids, from, to) => setTransfers(prev => {
+                        const next = {...prev};
+                        for (const id of ids) next[id] = {from: prev[id]?.from ?? from, to};
+                        return next;
+                      })} onUndo={() => setTransfers({})} hasTransfers={!!Object.keys(transfers).length} />}
                   <DashboardView data={scopedData} onNavigate={handleNavigate} />
                 </>
               )}

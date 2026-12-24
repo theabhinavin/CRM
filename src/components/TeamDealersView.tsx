@@ -245,21 +245,31 @@ export const TeamDealersView: React.FC<TeamDealersViewProps> = ({ data, ctx, onR
 };
 
 function Leaderboard({ data }: { data: BootstrapPayload }) {
-  // Demo snapshot: monthly target attainment, visits, calls, outstanding follow-ups, conversion.
-  const snapshot = [
-    [92, 5, 23, 2, 34], [106, 6, 26, 1, 39], [64, 3, 14, 7, 19],
-    [82, 4, 19, 3, 27], [58, 2, 12, 8, 15],
-  ];
+  const months = [...new Set(data.orders.map(o=>o.monthKey))].sort().reverse();
+  const [month,setMonth] = useState(months[0] ?? '');
+  const [rank,setRank] = useState('Target');
   const reps = data.employees.filter(e => e.role === 'sales_executive')
-    .map((rep, i) => ({ rep, stats: snapshot[i] ?? [0, 0, 0, 0, 0] }))
-    .sort((a, b) => b.stats[0] - a.stats[0]);
+    .map(rep => {
+      const own = data.leads.filter(l=>l.assignedAgentId===rep.id);
+      const amount = data.orders.filter(o=>o.assignedAgentId===rep.id && o.monthKey===month)
+        .reduce((sum,o)=>sum+o.totalValueInr,0);
+      const pct = rep.monthlyTargetInr ? Math.round(100*amount/rep.monthlyTargetInr) : 0;
+      const calls = data.calls.filter(c=>c.agentId===rep.id && c.dateTime.startsWith(month)).length;
+      const pending = data.followUps.filter(f=>f.assignedAgentId===rep.id && f.status!=='Completed').length;
+      const conversion = own.length ? Math.round(100*own.filter(l=>l.status==='Converted').length/own.length) : 0;
+      return {rep, amount, stats:[pct,rep.visitsThisMonth,calls,pending,conversion]};
+    }).sort((a,b)=>rank==='Target'? b.stats[0]-a.stats[0] : b.stats[4]-a.stats[4]);
   return <section className="space-y-3 text-xs">
-    <p className="text-slate-500">Demo day · Ranked by monthly target achieved. Fewer pending follow-ups is better.</p>
-    {reps.map(({rep, stats: [pct, sites, calls, pending, conversion]}, i) => {
+    <div className="flex gap-3 flex-wrap items-center">
+      <select aria-label="Leaderboard month" className="p-2 border rounded" value={month} onChange={e=>setMonth(e.target.value)}>{months.map(m=><option key={m}>{m}</option>)}</select>
+      <select aria-label="Rank by" className="p-2 border rounded" value={rank} onChange={e=>setRank(e.target.value)}><option>Target</option><option>Conversion</option></select>
+      <p>Month applies to orders and calls. Conversion uses all assigned leads.</p>
+    </div>
+    {reps.map(({rep, amount, stats: [pct, sites, calls, pending, conversion]}, i) => {
       const good = pct >= 80 && pending <= 4;
       const metrics: [string, string, number][] = [
-        ['Achieved / Target', formatInr(rep.monthlyTargetInr * pct / 100, true) + ' / ' + formatInr(rep.monthlyTargetInr, true), pct],
-        ['Sites Visited Today', String(sites), sites / 6 * 100],
+        ['Achieved / Target', formatInr(amount, true) + ' / ' + formatInr(rep.monthlyTargetInr, true), pct],
+        ['Visits This Month', String(sites), sites / 6 * 100],
         ['Calls Logged', String(calls), calls / 25 * 100],
         ['Pending Follow-ups', String(pending), pending * 10],
         ['Conversion', conversion + '%', conversion],

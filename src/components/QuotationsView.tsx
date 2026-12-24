@@ -1,3 +1,4 @@
+import { RevisionHistory } from './RevisionHistory';
 import React, { useMemo, useState } from 'react';
 import { Plus, Printer, X, Check, ArrowRight, Trash2, Calculator, Lock } from 'lucide-react';
 import type { DivisionFilter, DivisionKey, Lead, Product, Quotation, QuotationItem } from '../types';
@@ -460,6 +461,7 @@ export const QuotationsView: React.FC<QuotationsViewProps> = ({
             </div>
 
             <div className="p-8 overflow-y-auto space-y-6 text-xs">
+              <RevisionHistory key={activeQuote.id} quote={activeQuote} author={data.employees.find(e=>e.id===ctx.actorId)?.name ?? ctx.role} canEdit={!!data.roles.find(r=>r.key===ctx.role)?.permissions.find(p=>p.module==="quotations")?.edit}/>
               <div className="flex items-start justify-between border-b-2 border-[#C8102E] pb-4">
                 <div>
                   <div className="font-display text-2xl font-bold tracking-tight text-slate-900">

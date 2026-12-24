@@ -624,6 +624,11 @@ export const CallIntelligenceView: React.FC<CallIntelligenceProps> = ({
                 />
               </div>
             </div>
+            {rawTranscript.trim() && <details className="px-5 py-2 text-xs bg-blue-50">
+              <summary className="cursor-pointer font-semibold text-blue-900">Quick transcript review · keyword demo</summary>
+              <p className="mt-2">Models · {[...new Set(data.products.filter(p=>rawTranscript.toLowerCase().includes(p.model.toLowerCase())).map(p=>p.model))].join(', ') || 'Confirm model with customer'}</p>
+              <p>Suggested next step · {/quote|quotation|price|rate/i.test(rawTranscript) ? 'Prepare a quotation' : 'Schedule a requirements call'}</p>
+            </details>}
             <div className="flex flex-wrap justify-between gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
               <button
                 type="button"

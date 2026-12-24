@@ -201,3 +201,39 @@ test('checkCorporateRateLock flags discount cap breaches and below-contract pric
   assert.equal(getProductDivision({ category: 'Fire Evacuation Lifts' }), 'Fire Evacuation Lifts');
   assert.equal(getProductDivision({ category: 'Bar Bending Machines' }), 'Construction Machinery');
 });
+
+import { createSeedDatabase } from '../../server/seedData';
+import { calculateDashboardMetrics, computeAgentPerformance } from './crmLogic';
+import { previewScope, withTransfers } from './workspaceDemo';
+
+function sampleWorkspace() {
+  const db = createSeedDatabase();
+  return { ...db, metrics:calculateDashboardMetrics(db), agentPerformance:computeAgentPerformance(db), hasAiProviderKey:false };
+}
+
+test('Demo sales profiles see assigned sales records and branch managers see their branch', () => {
+  const db = sampleWorkspace();
+  const agent = db.employees.find(e=>e.role==='sales_executive')!;
+  const manager = db.employees.find(e=>e.role==='branch_manager')!;
+  const own = previewScope(db, agent);
+  assert.ok(own.leads.length > 0 && own.leads.length < db.leads.length);
+  assert.ok([...own.orders,...own.quotations,...own.customers,...own.leads].every(r=>r.assignedAgentId===agent.id));
+  assert.ok(own.calls.every(r=>r.agentId===agent.id));
+  const branch = previewScope(db, manager);
+  assert.ok([...branch.orders,...branch.quotations,...branch.customers,...branch.leads].every(r=>r.branchId===manager.branchId));
+  assert.equal(previewScope(db),db);
+});
+
+test('Demo handover follows open tasks and preserves completed history and original data', () => {
+  const db = sampleWorkspace();
+  const lead = db.leads[0];
+  const from = lead.assignedAgentId;
+  const to = db.employees.find(e=>e.role==='sales_executive' && e.id!==from)!.id;
+  db.followUps = (['Pending','Completed'] as const).map(status=>({...db.followUps[0],leadId:lead.id,assignedAgentId:from,status}));
+  const after = withTransfers(db,{[lead.id]:{from,to}});
+  assert.equal(after.leads[0].assignedAgentId,to);
+  assert.deepEqual(after.followUps.map(f=>f.assignedAgentId),[to,from]);
+  assert.equal(db.leads[0].assignedAgentId,from);
+  assert.deepEqual(after.calls,db.calls);
+  assert.deepEqual(withTransfers(db,{}).leads,db.leads);
+});

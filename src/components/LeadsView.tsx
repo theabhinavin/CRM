@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Plus, Search, X, PhoneCall, UserCheck, Calendar, AlertTriangle, ShieldAlert, Check, Trash2 } from 'lucide-react';
-import type { DivisionFilter, DivisionKey, Lead, LeadSource, LeadTemp, ModuleKey } from '../types';
+import type { DivisionFilter, DivisionKey, JunkLeadEntry, Lead, LeadSource, LeadTemp, ModuleKey } from '../types';
 import { api, type ApiContext, type BootstrapPayload } from '../lib/api';
-import { formatInr, getLeadDivision } from '../lib/crmLogic';
+import { formatInr, getLeadDivision, screenIndiaMartEnquiry } from '../lib/crmLogic';
 
 interface LeadsViewProps {
   data: BootstrapPayload;
@@ -68,7 +68,14 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
   const [duplicateWarning, setDuplicateWarning] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
-  // IndiaMART AI Junk Screener modal state
+  const [channel, setChannel] = useState<JunkLeadEntry['source']>('IndiaMART');
+  const [screening, setScreening] = useState(false);
+  const [held, setHeld] = useState<JunkLeadEntry[]>(() =>
+    JSON.parse(sessionStorage.getItem('spartan.held.' + ctx.actorId) || '[]'));
+  function saveQueue(queue: JunkLeadEntry[]) {
+    sessionStorage.setItem('spartan.held.' + ctx.actorId, JSON.stringify(queue));
+    setHeld(queue);
+  }
   const [showScreener, setShowScreener] = useState(false);
   const [imCompany, setImCompany] = useState('');
   const [imContact, setImContact] = useState('');
@@ -189,26 +196,49 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
     ['sales_executive', 'sales_manager', 'branch_manager'].includes(e.role)
   );
 
-  const quarantinedList = ((allData ?? data).quarantinedLeads ?? []).filter((q) => q.status === 'Quarantined' && (activeDivision === 'All Divisions' || q.divisionGuess === activeDivision));
+  const quarantinedList = [...held, ...((allData ?? data).quarantinedLeads ?? [])].filter((q) => q.status === 'Quarantined' && (activeDivision === 'All Divisions' || q.divisionGuess === activeDivision));
 
   async function handleScreenSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (account(imCompany)?.blocked || !imCompany.trim() || !imMsg.trim()) return;
-    const res = await api.screenIndiaMartLead(
-      { companyName: imCompany, contactName: imContact, phone: imPhone, city: imCity, message: imMsg },
-      ctx
-    );
-    setImResult({
-      isJunk: res.isJunk,
-      message: res.isJunk
-        ? `Quarantined (${res.screening.confidenceScore}% junk confidence): ${res.screening.flagReason}`
-        : `Approved into ${res.screening.divisionGuess} pipeline (${res.screening.confidenceScore}% match)!`,
-    });
-    setImCompany('');
-    setImContact('');
-    setImPhone('');
-    setImMsg('');
-    await onRefresh();
+    if (screening) return;
+    setScreening(true);
+    try {
+      if (channel !== 'IndiaMART') {
+        const input = {companyName: imCompany.trim(), contactName: imContact.trim(), phone: imPhone.trim(), city: imCity.trim(), message: imMsg.trim()};
+        const result = screenIndiaMartEnquiry(input);
+        if (result.isJunk) {
+          saveQueue([{...input, ...result, id:'sample-local-'+Date.now(), source:channel,
+            status:'Quarantined', receivedAt:new Date().toISOString()}, ...held]);
+          setActiveTab('quarantine');
+        } else {
+          await api.createLead({...input, source:channel, branchId:actorBranch, division:result.divisionGuess,
+            requirementSummary:input.message, temperature:'Warm', priority:'Normal'},ctx);
+          setActiveTab('pipeline');
+          await onRefresh();
+        }
+        setImResult({isJunk:result.isJunk,message:channel+' · '+result.divisionGuess+' · '+(result.isJunk ? 'Held for review: '+result.flagReason : 'Added to pipeline')});
+        setImCompany(''); setImContact(''); setImPhone(''); setImMsg('');
+        return;
+      }
+      const res = await api.screenIndiaMartLead(
+        { companyName: imCompany, contactName: imContact, phone: imPhone, city: imCity, message: imMsg },
+        ctx
+      );
+      setImResult({
+        isJunk: res.isJunk,
+        message: res.isJunk
+          ? `Quarantined (${res.screening.confidenceScore}% junk confidence): ${res.screening.flagReason}`
+          : `Approved into ${res.screening.divisionGuess} pipeline (${res.screening.confidenceScore}% match)!`,
+      });
+      setImCompany('');
+      setImContact('');
+      setImPhone('');
+      setImMsg('');
+      await onRefresh();
+      } catch (e) {
+      setImResult({isJunk:true,message:e instanceof Error ? e.message : 'Please check the lead details.'});
+    } finally { setScreening(false); }
   }
 
   return (
@@ -230,7 +260,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
             className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
           >
             <ShieldAlert className="h-4 w-4 text-[#C8102E]" />
-            Screen IndiaMART Lead
+            Screen lead
           </button>
           <button
             type="button"
@@ -274,7 +304,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
             </div>
           </div>
           {quarantinedList.length === 0 ? (
-            <div className="p-8 text-center text-sm text-slate-500">No blocked enquiries in quarantine. Use "Screen IndiaMART Lead" to test incoming leads.</div>
+            <div className="p-8 text-center text-sm text-slate-500">No blocked enquiries in quarantine. Use "Screen lead" to test incoming leads.</div>
           ) : (
             <div className="divide-y divide-slate-100">
               {quarantinedList.map((entry) => (
@@ -296,6 +326,7 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                       type="button"
                       disabled={account(entry.companyName)?.blocked}
                       onClick={async () => {
+                        try {
                         if (entry.id.startsWith('sample-')) {
                           await api.createLead({
                             companyName: entry.companyName, contactName: entry.contactName,
@@ -303,8 +334,10 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                             source: entry.source, division: entry.divisionGuess, productIds: [],
                             requirementSummary: entry.message, temperature: 'Warm', priority: 'Normal',
                           }, ctx);
+                          if (entry.id.startsWith('sample-local-')) saveQueue(held.filter(q=>q.id!==entry.id));
                         } else await api.promoteQuarantinedLead(entry.id, ctx);
                         await onRefresh();
+                        } catch (e) { window.alert(e instanceof Error ? e.message : 'Could not promote lead'); }
                       }}
                       className="inline-flex h-8 items-center gap-1 rounded border border-emerald-700 bg-white px-3 text-[11px] font-medium text-emerald-800 hover:bg-emerald-50"
                     >
@@ -314,7 +347,8 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                     <button
                       type="button"
                       onClick={async () => {
-                        if (entry.id.startsWith('sample-')) localStorage.setItem('spartan.' + entry.id, 'dismissed');
+                        if (entry.id.startsWith('sample-local-')) saveQueue(held.filter(q=>q.id!==entry.id));
+                        else if (entry.id.startsWith('sample-')) localStorage.setItem('spartan.' + entry.id, 'dismissed');
                         else await api.discardQuarantinedLead(entry.id, ctx);
                         await onRefresh();
                       }}
@@ -542,14 +576,20 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
       {/* AI IndiaMART Enquiry Screener Modal */}
       {showScreener && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4" role="dialog" aria-modal="true">
-          <form onSubmit={handleScreenSubmit} className="w-full max-w-md rounded-lg bg-white border border-slate-200 shadow-xl">
+          <form onSubmit={handleScreenSubmit} className="max-h-[90dvh] overflow-y-auto w-full max-w-md rounded-lg bg-white border border-slate-200 shadow-xl">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-              <h2 className="text-base font-semibold text-slate-900">Screen Incoming IndiaMART Lead</h2>
+              <h2 className="text-base font-semibold text-slate-900">Screen online enquiry</h2>
               <button type="button" onClick={() => setShowScreener(false)} aria-label="Close screener" className="text-slate-400 hover:text-slate-700">
                 <X className="h-5 w-5" />
               </button>
             </div>
             <div className="p-5 space-y-3 text-xs">
+              <label className="block">Source · rule-based demo
+                <select className="block border rounded w-full p-2 mt-1" value={channel}
+                  onChange={e=>{setChannel(e.target.value as JunkLeadEntry['source']);setImResult(null)}}>
+                  <option>IndiaMART</option><option>WhatsApp</option><option>Website</option>
+                </select>
+              </label>
               {imResult && (
                 <div className={`rounded border px-3 py-2 font-medium ${imResult.isJunk ? 'border-red-200 bg-red-50 text-red-800' : 'border-emerald-200 bg-emerald-50 text-emerald-800'}`}>
                   {imResult.message}
@@ -563,11 +603,11 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1" htmlFor="im-contact">Contact Name</label>
-                  <input id="im-contact" value={imContact} onChange={(e) => setImContact(e.target.value)} placeholder="e.g. Ravi Mehta" className="h-9 w-full rounded-md border border-slate-300 px-3" />
+                  <input required={channel!=="IndiaMART"} id="im-contact" value={imContact} onChange={(e) => setImContact(e.target.value)} placeholder="e.g. Ravi Mehta" className="h-9 w-full rounded-md border border-slate-300 px-3" />
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1" htmlFor="im-phone">Phone</label>
-                  <input id="im-phone" value={imPhone} onChange={(e) => setImPhone(e.target.value)} placeholder="+91 98200..." className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono" />
+                  <input required={channel!=="IndiaMART"} id="im-phone" value={imPhone} onChange={(e) => setImPhone(e.target.value)} placeholder="+91 98200..." className="h-9 w-full rounded-md border border-slate-300 px-3 font-mono" />
                 </div>
                 <div>
                   <label className="block font-medium text-slate-700 mb-1" htmlFor="im-city">City</label>
@@ -575,13 +615,13 @@ export const LeadsView: React.FC<LeadsViewProps> = ({ data, allData, activeDivis
                 </div>
               </div>
               <div>
-                <label className="block font-medium text-slate-700 mb-1" htmlFor="im-msg">IndiaMART Enquiry Message *</label>
+                <label className="block font-medium text-slate-700 mb-1" htmlFor="im-msg">Enquiry message *</label>
                 <textarea id="im-msg" rows={3} value={imMsg} onChange={(e) => setImMsg(e.target.value)} placeholder="Paste buyer enquiry message (e.g. 'Need home lift repair' or '2x SFL 150 Fire Evacuation Lift BOQ')" className="w-full rounded-md border border-slate-300 p-2.5" />
               </div>
             </div>
             <div className="flex justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-3">
               <button type="button" onClick={() => setShowScreener(false)} className="h-9 rounded-md border border-slate-300 bg-white px-4 text-xs font-medium text-slate-700">Close</button>
-              <button type="submit" className="h-9 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white">Run AI Screen</button>
+              <button type="submit" disabled={screening} className="h-9 rounded-md bg-[#C8102E] px-4 text-xs font-semibold text-white">Screen enquiry</button>
             </div>
           </form>
         </div>

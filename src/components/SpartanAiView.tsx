@@ -23,11 +23,25 @@ interface SpartanAiProps {
 
 const SAMPLE_PROMPTS = [
   'Is mahine kitni sales hui?',
-  'Sabse achha qualified lead conversion kisne kiya?',
+  'Sabse achha lead conversion kisne kiya?',
   'ABC Construction ke saath last time kya baat hui thi?',
   'Kaunsi AMCs expire hone wali hain?',
   'Kitni high-intent leads pending hain?',
 ];
+
+function sampleAnswer(question: string, data: BootstrapPayload) {
+  const month = data.orders.map(o=>o.monthKey).sort().at(-1);
+  const total = data.orders.filter(o=>o.monthKey===month).reduce((n,o)=>n+o.totalValueInr,0);
+  const top = [...data.agentPerformance].filter(a=>a.totalLeads).sort((a,b)=>b.conversionRatePct-a.conversionRatePct)[0];
+  const call = data.calls.filter(c=>/ABC Construction/i.test(c.companyName)).sort((a,b)=>b.dateTime.localeCompare(a.dateTime))[0];
+  switch (question) {
+    case SAMPLE_PROMPTS[0]: return month ? month+' · Orders worth ₹'+total.toLocaleString('en-IN') : 'No orders in this view.';
+    case SAMPLE_PROMPTS[1]: return top ? top.name+' · '+top.conversionRatePct+'% conversion' : 'No agent activity.';
+    case SAMPLE_PROMPTS[2]: return call?.aiSummary || 'No matching calls in this view.';
+    case SAMPLE_PROMPTS[3]: return data.machines.filter(m=>m.amcStatus==='Expiring Soon').map(m=>m.customerName+' · '+m.serialNumber).join(', ') || 'No upcoming renewals.';
+    case SAMPLE_PROMPTS[4]: return data.leads.filter(l=>l.aiScore==='High Intent' && !['Converted','Lost'].includes(l.status)).length+' open high-intent leads.';
+  }
+}
 
 export const SpartanAiView: React.FC<SpartanAiProps> = ({
   data,
@@ -135,6 +149,11 @@ export const SpartanAiView: React.FC<SpartanAiProps> = ({
     setMessages((prev) => [...prev, userMsg]);
     setLoading(true);
     try {
+      const demo = sampleAnswer(query, data);
+      if (!data.hasAiProviderKey && demo) {
+        setMessages(prev=>[...prev,{id:'demo-'+Date.now(),role:'assistant',text:'Demo · '+demo}]);
+        return;
+      }
       const res = await api.askAssistant(
         { message: query, history: nextHistory.slice(0, -1), preferredLanguage: lang },
         ctx
@@ -155,12 +174,13 @@ export const SpartanAiView: React.FC<SpartanAiProps> = ({
         void speakText(res.reply);
       }
     } catch (err: any) {
+      const fallback = sampleAnswer(query, data);
       setMessages((prev) => [
         ...prev,
         {
           id: `e-${Date.now()}`,
           role: 'assistant',
-          text: err.message || 'Spartan AI could not reach the live reasoning service.',
+          text: fallback ? 'Live response unavailable · Demo · '+fallback : err.message || 'Spartan AI could not reach the live reasoning service.',
           error: true,
         },
       ]);
