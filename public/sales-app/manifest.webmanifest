@@ -1,0 +1,6 @@
+{
+  "name":"Spartan India Field Sales","short_name":"Spartan Sales",
+  "id":"/sales-app/","start_url":"/sales-app/","scope":"/sales-app/",
+  "display":"standalone","theme_color":"#ffffff","background_color":"#f4f7fc",
+  "icons":[{"src":"icon-192.png","type":"image/png","sizes":"192x192"},{"src":"icon-512.png","type":"image/png","sizes":"512x512"}]
+}

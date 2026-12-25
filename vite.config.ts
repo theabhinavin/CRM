@@ -6,6 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    build: { rollupOptions: { input: { crm: path.resolve(__dirname, 'index.html'), sales: path.resolve(__dirname, 'sales-app/index.html') } } },
     plugins: [
       react(),
       tailwindcss(),
