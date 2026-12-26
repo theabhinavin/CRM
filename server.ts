@@ -70,6 +70,56 @@ async function startServer() {
     res.json({ metrics, agentPerformance: computeAgentPerformance(db) });
   });
 
+const dashboardLayoutsFile = path.join(process.cwd(), 'data', 'dashboard_layouts.json');
+  const readDashboardLayouts = (): Record<string, any> => {
+    try {
+      if (!fs.existsSync(dashboardLayoutsFile)) return {};
+      const parsed = JSON.parse(fs.readFileSync(dashboardLayoutsFile, 'utf-8'));
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch { return {}; }
+  };
+
+  app.get('/api/dashboard-layout', (req, res) => {
+    const db = loadDb();
+    const actorId = String(req.headers['x-spartan-actor-id'] || '');
+    if (!db.employees.some(employee => employee.id === actorId)) {
+      return res.status(403).json({ error: 'A valid CRM employee context is required.' });
+    }
+    const layouts = readDashboardLayouts();
+    res.json({ layout: layouts[actorId] ?? null });
+  });
+
+  app.put('/api/dashboard-layout', (req, res) => {
+    const db = loadDb();
+    const actorId = String(req.headers['x-spartan-actor-id'] || '');
+    if (!db.employees.some(employee => employee.id === actorId)) {
+      return res.status(403).json({ error: 'A valid CRM employee context is required.' });
+    }
+    const incoming = req.body?.layout;
+    const allowed = new Set(['kpis', 'pipeline', 'revenue', 'followups', 'recent-leads', 'leaderboard', 'agenda', 'executive']);
+    if (!incoming || incoming.version !== 1 || !Array.isArray(incoming.widgets) || incoming.widgets.length > 8) {
+      return res.status(400).json({ error: 'Invalid dashboard layout.' });
+    }
+    const seen = new Set<string>();
+    const widgets = [];
+    for (const widget of incoming.widgets) {
+      if (!widget || !allowed.has(widget.id) || seen.has(widget.id) ||
+          !Number.isInteger(widget.w) || widget.w < 3 || widget.w > 12 ||
+          !Number.isInteger(widget.h) || widget.h < 1 || widget.h > 3) {
+        return res.status(400).json({ error: 'Invalid dashboard widget configuration.' });
+      }
+      seen.add(widget.id);
+      widgets.push({ id: widget.id, w: widget.w, h: widget.h });
+    }
+    const layouts = readDashboardLayouts();
+    layouts[actorId] = { version: 1, widgets };
+    fs.mkdirSync(path.dirname(dashboardLayoutsFile), { recursive: true });
+    const tempFile = dashboardLayoutsFile + '.tmp';
+    fs.writeFileSync(tempFile, JSON.stringify(layouts, null, 2), 'utf-8');
+    fs.renameSync(tempFile, dashboardLayoutsFile);
+    res.json({ ok: true });
+  });
+
   // --- Leads ---
   app.post('/api/leads', (req, res) => {
     const db = loadDb();

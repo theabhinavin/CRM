@@ -59,3 +59,41 @@
     box-shadow: none !important;
   }
 }
+
+
+/* Customizable dashboard: keep a dense desktop grid and stack widgets on phones. */
+.custom-dashboard-grid {
+  align-items: stretch;
+  grid-auto-flow: row dense;
+}
+.custom-dashboard-widget {
+  min-height: 140px;
+}
+@media (max-width: 767px) {
+  .custom-dashboard-grid {
+    grid-template-columns: minmax(0, 1fr) !important;
+    grid-auto-rows: auto !important;
+  }
+  .custom-dashboard-widget {
+    grid-column: 1 / -1 !important;
+    grid-row: auto !important;
+  }
+}
+
+.custom-dashboard-grid {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+.custom-dashboard-widget {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+@media (max-width: 767px) {
+  .dashboard-root {
+    width: calc(100vw - 32px);
+    max-width: calc(100vw - 32px);
+  }
+}

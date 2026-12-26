@@ -421,7 +421,7 @@ export default function App() {
         </header>
 
         {/* Active Module Viewport */}
-        <main key={roleKey + personId + effectiveDivision} className="flex-1 p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
+        <main key={roleKey + personId + effectiveDivision} className="flex-1 min-w-0 overflow-x-hidden p-4 sm:p-6 max-w-[1440px] w-full mx-auto">
           {scopedData && (
             <>
               {activeModule === 'dashboard' && (
@@ -433,7 +433,7 @@ export default function App() {
                         for (const id of ids) next[id] = {from: prev[id]?.from ?? from, to};
                         return next;
                       })} onUndo={() => setTransfers({})} hasTransfers={!!Object.keys(transfers).length} />}
-                  <DashboardView data={scopedData} onNavigate={handleNavigate} />
+                  <DashboardView data={scopedData} onNavigate={handleNavigate} ctx={ctx} />
                 </>
               )}
               {activeModule === 'leads' && (
