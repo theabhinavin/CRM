@@ -63,6 +63,8 @@ async function request<T>(url: string, options: RequestInit = {}, ctx?: ApiConte
 
 export const api = {
   bootstrap: () => request<BootstrapPayload>('/api/bootstrap'),
+  getDashboardLayout: (ctx: ApiContext) => request<{ layout: any }>('/api/dashboard-layout', {}, ctx),
+  saveDashboardLayout: (layout: any, ctx: ApiContext) => request<{ ok: boolean }>('/api/dashboard-layout', { method: 'PUT', body: JSON.stringify({ layout }) }, ctx),
   createLead: (body: any, ctx: ApiContext) =>
     request<{ lead: any }>('/api/leads', { method: 'POST', body: JSON.stringify(body) }, ctx),
   updateLead: (id: string, body: any, ctx: ApiContext) =>
