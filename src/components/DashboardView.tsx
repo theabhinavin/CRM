@@ -1,525 +1,185 @@
-import React, { useMemo, useState } from 'react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  CartesianGrid,
-  Tooltip,
-  BarChart,
-  Bar,
-  Cell,
-} from 'recharts';
-import { ArrowUpRight, ArrowDownRight, Download, Filter } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Activity, ArrowUpRight, CalendarDays, GripVertical, LayoutDashboard, Plus, Save, Settings2, Trash2, Users, X } from 'lucide-react';
 import type { ModuleKey } from '../types';
-import type { BootstrapPayload } from '../lib/api';
-import { calculateDashboardMetrics, formatInr } from '../lib/crmLogic';
+import type { ApiContext, BootstrapPayload } from '../lib/api';
+import { api } from '../lib/api';
+import { formatInr } from '../lib/crmLogic';
+import { ExecutiveOverview } from './ExecutiveOverview';
 
-interface DashboardViewProps {
+type WidgetId = 'kpis' | 'pipeline' | 'revenue' | 'followups' | 'recent-leads' | 'leaderboard' | 'agenda' | 'executive';
+type WidgetLayout = { id: WidgetId; w: number; h: number };
+type DashboardLayout = { version: 1; widgets: WidgetLayout[] };
+
+interface Props {
   data: BootstrapPayload;
   onNavigate: (mod: ModuleKey, entityId?: string) => void;
+  ctx: ApiContext;
 }
 
-const MONTH_LABELS: Record<string, string> = {
-  '2026-08': 'Aug',
-  '2026-09': 'Sep',
-  '2026-10': 'Oct',
-  '2026-11': 'Nov',
-  '2026-12': 'Dec',
+const LABELS: Record<WidgetId, string> = {
+  kpis: 'Business snapshot', pipeline: 'Sales pipeline', revenue: 'Revenue trend',
+  followups: 'Pending follow-ups', 'recent-leads': 'Recent leads',
+  leaderboard: 'Team leaderboard', agenda: 'Upcoming agenda', executive: 'Executive overview',
 };
 
-export const DashboardView: React.FC<DashboardViewProps> = ({ data, onNavigate }) => {
-  const [branchId, setBranchId] = useState('all');
-  const [region, setRegion] = useState('all');
-  const [monthKey, setMonthKey] = useState('2026-12');
-  const [productId, setProductId] = useState('all');
+const DEFAULTS: Record<string, DashboardLayout> = {
+  executive: { version: 1, widgets: [
+    { id: 'kpis', w: 12, h: 1 }, { id: 'pipeline', w: 6, h: 2 },
+    { id: 'revenue', w: 6, h: 2 }, { id: 'followups', w: 6, h: 2 },
+    { id: 'recent-leads', w: 6, h: 2 }, { id: 'leaderboard', w: 6, h: 2 },
+    { id: 'agenda', w: 6, h: 2 }, { id: 'executive', w: 12, h: 1 },
+  ] },
+  sales: { version: 1, widgets: [
+    { id: 'kpis', w: 12, h: 1 }, { id: 'pipeline', w: 6, h: 2 },
+    { id: 'followups', w: 6, h: 2 }, { id: 'recent-leads', w: 6, h: 2 },
+    { id: 'revenue', w: 6, h: 2 }, { id: 'agenda', w: 6, h: 2 },
+  ] },
+};
 
-  const metrics = useMemo(
-    () => calculateDashboardMetrics(data, { branchId, region, monthKey, productId }),
-    [data, branchId, region, monthKey, productId]
-  );
+const todayKey = () => {
+  const d = new Date();
+  return [d.getFullYear(), String(d.getMonth() + 1).padStart(2, '0'), String(d.getDate()).padStart(2, '0')].join('-');
+};
 
-  const revenueSeries = useMemo(() => {
-    const months = ['2026-08', '2026-09', '2026-10', '2026-11', '2026-12'];
-    return months.map((m) => {
-      const sum = data.orders
-        .filter(
-          (o) =>
-            o.monthKey === m &&
-            (branchId === 'all' || o.branchId === branchId) &&
-            (region === 'all' || o.region === region) &&
-            (productId === 'all' || o.items.some((i) => i.productId === productId))
-        )
-        .reduce((acc, o) => acc + o.totalValueInr, 0);
-      return {
-        month: MONTH_LABELS[m] ?? m,
-        revenueLakhs: Number((sum / 100000).toFixed(1)),
-        raw: sum,
-      };
-    });
-  }, [data.orders, branchId, region, productId]);
+export const DashboardView: React.FC<Props> = ({ data, onNavigate, ctx }) => {
+  const defaults = ctx.role === 'sales_executive' ? DEFAULTS.sales : DEFAULTS.executive;
+  const [layout, setLayout] = useState<DashboardLayout>(defaults);
+  const [loaded, setLoaded] = useState(false);
+  const [editMode, setEditMode] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
+  const [dragId, setDragId] = useState<WidgetId | null>(null);
+  const [saveState, setSaveState] = useState<'saved' | 'saving' | 'error'>('saved');
 
-  const regionChart = useMemo(() => {
-    const regions = ['West', 'South', 'North', 'East'] as const;
-    return regions.map((r) => {
-      const val = data.orders
-        .filter((o) => o.region === r && (productId === 'all' || o.items.some((i) => i.productId === productId)))
-        .reduce((acc, o) => acc + o.totalValueInr, 0);
-      return { region: r, valueLakhs: Number((val / 100000).toFixed(1)) };
-    });
-  }, [data.orders, productId]);
-
-  const productMix = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const o of data.orders) {
-      if (branchId !== 'all' && o.branchId !== branchId) continue;
-      if (region !== 'all' && o.region !== region) continue;
-      for (const item of o.items) {
-        map.set(item.model, (map.get(item.model) ?? 0) + item.quantity * item.unitPriceInr);
+  useEffect(() => {
+    setLoaded(false);
+    setLayout(defaults);
+    let alive = true;
+    api.getDashboardLayout(ctx).then(({ layout: saved }) => {
+      if (!alive) return;
+      if (saved?.version === 1 && Array.isArray(saved.widgets)) {
+        const valid = saved.widgets.filter((w: any) => LABELS[w.id as WidgetId] && Number.isInteger(w.w) && w.w >= 3 && w.w <= 12);
+        setLayout({ version: 1, widgets: valid.map((w: any) => ({ id: w.id, w: Math.min(12, Math.max(3, w.w)), h: Math.min(3, Math.max(1, Number(w.h) || 1)) })) });
       }
-    }
-    return Array.from(map.entries())
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, 6)
-      .map(([model, rev]) => ({ model, revenueLakhs: Number((rev / 100000).toFixed(1)), rev }));
-  }, [data.orders, branchId, region]);
+    }).catch(() => setSaveState('error')).finally(() => { if (alive) setLoaded(true); });
+    return () => { alive = false; };
+  }, [ctx.actorId, ctx.role]);
 
-  const topAgents = useMemo(() => {
-    return [...data.agentPerformance]
-      .sort((a, b) => b.revenueInr - a.revenueInr)
-      .slice(0, 5);
-  }, [data.agentPerformance]);
+  useEffect(() => {
+    if (!loaded) return;
+    setSaveState('saving');
+    const timer = window.setTimeout(() => {
+      api.saveDashboardLayout(layout, ctx).then(() => setSaveState('saved')).catch(() => setSaveState('error'));
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [layout, loaded, ctx.actorId, ctx.role]);
 
-  const activeDeals = useMemo(() => {
-    return data.leads
-      .filter((l) => l.status !== 'Converted' && l.status !== 'Lost')
-      .filter((l) => (branchId === 'all' || l.branchId === branchId) && (region === 'all' || l.region === region))
-      .sort((a, b) => b.estimatedValueInr - a.estimatedValueInr)
-      .slice(0, 5);
-  }, [data.leads, branchId, region]);
+  const followUps = useMemo(() => [...data.followUps]
+    .filter(f => f.status !== 'Completed')
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 6), [data.followUps]);
+  const recentLeads = useMemo(() => [...data.leads]
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 6), [data.leads]);
+  const pipeline = useMemo(() => ['New', 'Contacted', 'Qualified', 'Quotation Sent', 'Negotiation', 'Converted'].map(stage => ({
+    stage, count: data.leads.filter(l => l.status === stage).length,
+  })), [data.leads]);
+  const revenue = useMemo(() => {
+    const months = Array.from(new Set(data.orders.map(o => o.monthKey))).sort().slice(-6);
+    return months.map(month => ({ month, total: data.orders.filter(o => o.monthKey === month).reduce((sum, o) => sum + o.totalValueInr, 0) }));
+  }, [data.orders]);
+  const maxRevenue = Math.max(1, ...revenue.map(r => r.total));
+  const agenda = useMemo(() => [...data.followUps].filter(f => f.status !== 'Completed' && f.dueDate >= todayKey())
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate)).slice(0, 7), [data.followUps]);
+  const leaderboard = useMemo(() => [...data.agentPerformance].sort((a, b) => b.revenueInr - a.revenueInr).slice(0, 5), [data.agentPerformance]);
 
-  return (
-    <div className="space-y-6">
-      {/* Filter Toolbar */}
-      <div className="flex flex-col xl:flex-row xl:items-end xl:justify-between gap-3 border-b border-slate-200 pb-4">
-        <div className="min-w-0">
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">Executive Overview</h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Live metrics from orders, leads, quotations, AMCs, and service tickets.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <Filter className="h-4 w-4 text-slate-400 mr-1 hidden sm:block" />
-          <select
-            aria-label="Filter by month"
-            value={monthKey}
-            onChange={(e) => setMonthKey(e.target.value)}
-            className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#C8102E] focus:outline-none"
-          >
-            <option value="2026-12">Dec 2026</option>
-            <option value="2026-11">Nov 2026</option>
-            <option value="2026-10">Oct 2026</option>
-            <option value="2026-09">Sep 2026</option>
-            <option value="2026-08">Aug 2026</option>
-          </select>
-          <select
-            aria-label="Filter by region"
-            value={region}
-            onChange={(e) => setRegion(e.target.value)}
-            className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#C8102E] focus:outline-none"
-          >
-            <option value="all">All Regions</option>
-            <option value="West">West Region</option>
-            <option value="South">South Region</option>
-            <option value="North">North Region</option>
-            <option value="East">East Region</option>
-          </select>
-          <select
-            aria-label="Filter by branch"
-            value={branchId}
-            onChange={(e) => setBranchId(e.target.value)}
-            className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#C8102E] focus:outline-none"
-          >
-            <option value="all">All Branches</option>
-            {data.branches.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
-            ))}
-          </select>
-          <select
-            aria-label="Filter by product"
-            value={productId}
-            onChange={(e) => setProductId(e.target.value)}
-            className="h-9 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-[#C8102E] focus:outline-none max-w-[180px]"
-          >
-            <option value="all">All Machinery</option>
-            {data.products.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.model}
-              </option>
-            ))}
-          </select>
-          <a
-            href="/api/reports/export?type=sales"
-            className="inline-flex h-9 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap shrink-0"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Export CSV
-          </a>
-        </div>
-      </div>
+  const updateWidget = (id: WidgetId, patch: Partial<WidgetLayout>) =>
+    setLayout(current => ({ ...current, widgets: current.widgets.map(w => w.id === id ? { ...w, ...patch } : w) }));
+  const addWidget = (id: WidgetId) => {
+    if (layout.widgets.some(w => w.id === id)) return;
+    setLayout(current => ({ ...current, widgets: [...current.widgets, { id, w: id === 'kpis' || id === 'executive' ? 12 : 6, h: 2 }] }));
+    setGalleryOpen(false);
+  };
+  const moveWidget = (target: WidgetId) => {
+    if (!dragId || dragId === target) return;
+    setLayout(current => {
+      const widgets = [...current.widgets];
+      const from = widgets.findIndex(w => w.id === dragId);
+      const to = widgets.findIndex(w => w.id === target);
+      if (from < 0 || to < 0) return current;
+      const [moved] = widgets.splice(from, 1);
+      widgets.splice(to, 0, moved);
+      return { ...current, widgets };
+    });
+    setDragId(null);
+  };
 
-      {/* KPI Band — clean single-elevation grid with hairline dividers */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 border border-slate-200 bg-white rounded-lg divide-y lg:divide-y-0 lg:divide-x divide-slate-200">
-        <button
-          type="button"
-          onClick={() => onNavigate('orders')}
-          className="text-left p-5 hover:bg-slate-50/70 transition-colors"
-        >
-          <div className="text-xs font-medium text-slate-500">Monthly Confirmed Sales</div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {formatInr(metrics.monthlySalesInr, true)}
-          </div>
-          <div className="mt-1.5 flex items-center gap-1.5 text-xs">
-            <span className={`inline-flex items-center font-medium tabular-nums ${metrics.monthOverMonthPct >= 0 ? 'text-emerald-700' : 'text-red-700'}`}>
-              {metrics.monthOverMonthPct >= 0 ? (
-                <ArrowUpRight className="h-3.5 w-3.5 mr-0.5" />
-              ) : (
-                <ArrowDownRight className="h-3.5 w-3.5 mr-0.5" />
-              )}
-              {metrics.monthOverMonthPct >= 0 ? '+' : ''}
-              {metrics.monthOverMonthPct}% vs prior mo
-            </span>
-          </div>
-        </button>
+  const renderWidget = (id: WidgetId) => {
+    if (id === 'kpis') return <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      {[
+        { label: 'Total leads', value: data.metrics.totalLeads.toLocaleString('en-IN'), note: 'All recorded enquiries', mod: 'leads' as ModuleKey },
+        { label: 'Active opportunities', value: data.leads.filter(l => !['Converted', 'Lost'].includes(l.status)).length.toLocaleString('en-IN'), note: 'Open sales pipeline', mod: 'leads' as ModuleKey },
+        { label: 'Monthly sales', value: formatInr(data.metrics.monthlySalesInr, true), note: 'Confirmed orders', mod: 'orders' as ModuleKey },
+        { label: 'Pending follow-ups', value: followUps.length.toLocaleString('en-IN'), note: 'Needs team attention', mod: 'leads' as ModuleKey },
+      ].map(k => <button key={k.label} onClick={() => onNavigate(k.mod)} className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-left hover:border-slate-300 hover:bg-white">
+        <div className="text-xs font-medium text-slate-500">{k.label}</div><div className="mt-2 text-2xl font-semibold tracking-tight text-slate-950">{k.value}</div><div className="mt-1 text-[11px] text-slate-500">{k.note}</div>
+      </button>)}
+    </div>;
 
-        <button
-          type="button"
-          onClick={() => onNavigate('orders')}
-          className="text-left p-5 hover:bg-slate-50/70 transition-colors"
-        >
-          <div className="text-xs font-medium text-slate-500">Total Revenue (YTD)</div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {formatInr(metrics.totalRevenueInr, true)}
-          </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            {metrics.confirmedOrdersCount} orders · {formatInr(metrics.outstandingPaymentsInr, true)} pending payment
-          </div>
-        </button>
+    if (id === 'pipeline') return <div className="space-y-3">{pipeline.map(p => {
+      const pct = data.leads.length ? p.count / data.leads.length * 100 : 0;
+      return <button key={p.stage} onClick={() => onNavigate('leads')} className="w-full text-left">
+        <div className="mb-1 flex justify-between text-xs"><span className="text-slate-600">{p.stage}</span><span className="font-semibold tabular-nums text-slate-800">{p.count}</span></div>
+        <div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-[#C8102E]" style={{ width: pct + '%' }} /></div>
+      </button>;
+    })}</div>;
 
-        <button
-          type="button"
-          onClick={() => onNavigate('leads')}
-          className="text-left p-5 hover:bg-slate-50/70 transition-colors"
-        >
-          <div className="text-xs font-medium text-slate-500">Pipeline & Lead Conversion</div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {metrics.conversionRatePct}%
-          </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            {metrics.totalLeads} leads · {metrics.highIntentLeads} high-intent · {metrics.newEnquiries} new
-          </div>
-        </button>
+    if (id === 'revenue') return <div className="space-y-3">{revenue.length ? revenue.map(r => <div key={r.month}>
+      <div className="mb-1 flex justify-between text-xs"><span className="text-slate-600">{r.month}</span><span className="font-medium text-slate-800">{formatInr(r.total, true)}</span></div>
+      <div className="h-2.5 rounded-full bg-slate-100"><div className="h-full rounded-full bg-slate-800" style={{ width: (r.total / maxRevenue * 100) + '%' }} /></div>
+    </div>) : <p className="text-sm text-slate-500">No order revenue recorded yet.</p>}</div>;
 
-        <button
-          type="button"
-          onClick={() => onNavigate('quotations')}
-          className="text-left p-5 hover:bg-slate-50/70 transition-colors"
-        >
-          <div className="text-xs font-medium text-slate-500">Pending Quotations</div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-slate-900 tabular-nums">
-            {formatInr(metrics.pendingQuotationsValueInr, true)}
-          </div>
-          <div className="mt-1.5 text-xs text-slate-500 tabular-nums">
-            {metrics.pendingQuotationsCount} open quotes · {metrics.qualifiedLeads} qualified leads
-          </div>
-        </button>
-      </div>
+    if (id === 'followups') return <div className="divide-y divide-slate-100">{followUps.length ? followUps.map(f => <button key={f.id} onClick={() => onNavigate('leads', f.leadId)} className="flex w-full items-start justify-between gap-3 py-3 text-left first:pt-0 hover:bg-slate-50">
+      <span className="min-w-0"><span className="block truncate text-sm font-medium text-slate-800">{f.title}</span><span className="mt-1 block text-xs text-slate-500">{f.channel} · {f.status}</span></span>
+      <span className={'shrink-0 text-xs font-semibold ' + (f.dueDate < todayKey() ? 'text-red-600' : 'text-slate-500')}>{f.dueDate}</span>
+    </button>) : <p className="py-4 text-sm text-slate-500">You're all caught up.</p>}</div>;
 
-      {/* Secondary Operations Strip (quiet, unboxed inline figures) */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
-        <button
-          type="button"
-          onClick={() => onNavigate('service')}
-          className="flex flex-col text-left rounded-lg border border-slate-200 bg-white px-4 py-3.5 hover:border-slate-300 transition-colors"
-        >
-          <span className="text-xs text-slate-500 leading-snug">Open Service Complaints</span>
-          <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <span className="font-mono text-lg font-semibold text-slate-900 tabular-nums">{metrics.openServiceTickets}</span>
-            <span className="text-xs font-medium text-[#C8102E] whitespace-nowrap">{metrics.criticalServiceTickets} critical</span>
-          </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('machines')}
-          className="flex flex-col text-left rounded-lg border border-slate-200 bg-white px-4 py-3.5 hover:border-slate-300 transition-colors"
-        >
-          <span className="text-xs text-slate-500 leading-snug">AMC Renewals Due</span>
-          <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <span className="font-mono text-lg font-semibold text-slate-900 tabular-nums">{metrics.amcRenewalsDue}</span>
-            <span className="text-xs text-amber-700 font-medium whitespace-nowrap">{formatInr(metrics.amcContractValueInr, true)} active</span>
-          </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('machines')}
-          className="flex flex-col text-left rounded-lg border border-slate-200 bg-white px-4 py-3.5 hover:border-slate-300 transition-colors"
-        >
-          <span className="text-xs text-slate-500 leading-snug">Active Installations</span>
-          <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <span className="font-mono text-lg font-semibold text-slate-900 tabular-nums">{metrics.totalInstallations}</span>
-            <span className="text-xs text-slate-500 whitespace-nowrap">Serial tracked</span>
-          </div>
-        </button>
-        <button
-          type="button"
-          onClick={() => onNavigate('inventory')}
-          className="flex flex-col text-left rounded-lg border border-slate-200 bg-white px-4 py-3.5 hover:border-slate-300 transition-colors"
-        >
-          <span className="text-xs text-slate-500 leading-snug">Low-Stock Spare SKUs</span>
-          <div className="mt-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
-            <span className="font-mono text-lg font-semibold text-slate-900 tabular-nums">{metrics.lowStockParts}</span>
-            <span className="text-xs text-amber-700 font-medium whitespace-nowrap">Reorder review</span>
-          </div>
-        </button>
-      </div>
+    if (id === 'recent-leads') return <div className="divide-y divide-slate-100">{recentLeads.length ? recentLeads.map(l => <button key={l.id} onClick={() => onNavigate('leads', l.id)} className="flex w-full items-center justify-between gap-3 py-3 text-left first:pt-0 hover:bg-slate-50">
+      <span className="min-w-0"><span className="block truncate text-sm font-medium text-slate-800">{l.companyName}</span><span className="block truncate text-xs text-slate-500">{l.contactName} · {l.city}</span></span><span className="shrink-0 text-xs text-slate-500">{l.status}</span>
+    </button>) : <p className="py-4 text-sm text-slate-500">No leads yet.</p>}</div>;
 
-      {/* Charts Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 rounded-lg border border-slate-200 bg-white p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h2 className="text-base font-semibold text-slate-900">Monthly Confirmed Order Value</h2>
-              <p className="text-xs text-slate-500">Aug–Dec 2026 trajectory (₹ Lakhs)</p>
-            </div>
-            <span className="text-xs font-mono text-slate-500 tabular-nums">
-              YTD {formatInr(metrics.yearlySalesInr, true)}
-            </span>
-          </div>
-          <div className="h-[250px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={revenueSeries} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="spartanRedGrad" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#C8102E" stopOpacity={0.18} />
-                    <stop offset="95%" stopColor="#C8102E" stopOpacity={0.01} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
-                <XAxis dataKey="month" tick={{ fontSize: 12, fill: '#64748B' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} unit="L" />
-                <Tooltip
-                  formatter={(v: any) => [`₹${v} L`, 'Order Value']}
-                  contentStyle={{ borderRadius: 6, border: '1px solid #E2E8F0', fontSize: 12 }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="revenueLakhs"
-                  stroke="#C8102E"
-                  strokeWidth={2}
-                  fill="url(#spartanRedGrad)"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
+    if (id === 'leaderboard') return <div className="divide-y divide-slate-100">{leaderboard.map((a, i) => <div key={a.agentId} className="flex items-center justify-between py-3 first:pt-0">
+      <span className="flex items-center gap-3"><span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{i + 1}</span><span><span className="block text-sm font-medium text-slate-800">{a.name}</span><span className="block text-xs text-slate-500">{a.convertedLeads} converted deals</span></span></span><span className="text-sm font-semibold text-slate-800">{formatInr(a.revenueInr, true)}</span>
+    </div>)}</div>;
 
-        <div className="rounded-lg border border-slate-200 bg-white p-5">
-          <div className="mb-4">
-            <h2 className="text-base font-semibold text-slate-900">Region-Wise Sales</h2>
-            <p className="text-xs text-slate-500">Cumulative order value by zone (₹ Lakhs)</p>
-          </div>
-          <div className="h-[250px] w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={regionChart} layout="vertical" margin={{ top: 4, right: 18, left: 0, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" horizontal={false} />
-                <XAxis type="number" tick={{ fontSize: 11, fill: '#64748B' }} axisLine={false} tickLine={false} unit="L" />
-                <YAxis dataKey="region" type="category" width={54} tick={{ fontSize: 12, fill: '#334155' }} axisLine={false} tickLine={false} />
-                <Tooltip
-                  formatter={(v: any) => [`₹${v} L`, 'Revenue']}
-                  contentStyle={{ borderRadius: 6, border: '1px solid #E2E8F0', fontSize: 12 }}
-                />
-                <Bar dataKey="valueLakhs" radius={[0, 4, 4, 0]} barSize={22}>
-                  {regionChart.map((entry, idx) => (
-                    <Cell key={entry.region} fill={idx === 0 ? '#C8102E' : '#1C2431'} />
-                  ))}
-                </Bar>
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </div>
+    if (id === 'agenda') return <div className="divide-y divide-slate-100">{agenda.length ? agenda.map(f => <div key={f.id} className="flex items-center gap-3 py-3 first:pt-0"><CalendarDays className="h-4 w-4 text-slate-400" /><span className="min-w-0 flex-1"><span className="block truncate text-sm font-medium text-slate-800">{f.title}</span><span className="block text-xs text-slate-500">{f.dueDate} · {f.channel}</span></span><span className="text-xs text-slate-500">{f.status}</span></div>) : <p className="py-4 text-sm text-slate-500">No upcoming agenda items.</p>}</div>;
 
-      {/* Tables Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">Top Machinery Revenue Mix</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('products')}
-              className="text-xs font-medium text-[#C8102E] hover:underline whitespace-nowrap"
-            >
-              View Catalogue
-            </button>
-          </div>
-          <div className="divide-y divide-slate-100">
-            {productMix.length === 0 ? (
-              <div className="p-6 text-center text-sm text-slate-500">No orders match the selected filters.</div>
-            ) : (
-              productMix.map((p) => (
-                <div key={p.model} className="flex items-center justify-between px-5 py-3 text-sm">
-                  <div className="min-w-0">
-                    <div className="font-medium text-slate-900">{p.model}</div>
-                    <div className="text-xs text-slate-500 truncate">
-                      {data.products.find((pr) => pr.model === p.model)?.name ?? 'Spartan Equipment'}
-                    </div>
-                  </div>
-                  <div className="font-mono text-sm font-medium text-slate-900 tabular-nums ml-4 shrink-0">
-                    {formatInr(p.rev, true)}
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </div>
+    return <details className="group"><summary className="cursor-pointer list-none text-sm font-medium text-[#C8102E]">Open the complete legacy executive dashboard <ArrowUpRight className="ml-1 inline h-4 w-4" /></summary><div className="mt-4"><ExecutiveOverview data={data} onNavigate={onNavigate} /></div></details>;
+  };
 
-        <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">Sales Executive Performance</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('calls')}
-              className="text-xs font-medium text-[#C8102E] hover:underline whitespace-nowrap"
-            >
-              Agent Analytics
-            </button>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-4">Executive</th>
-                  <th className="py-2.5 px-3 text-right">Calls</th>
-                  <th className="py-2.5 px-3 text-right">Conv.</th>
-                  <th className="py-2.5 px-4 text-right">Revenue</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {topAgents.map((a) => (
-                  <tr key={a.agentId} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-4">
-                      <div className="font-medium text-slate-900">{a.name}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {a.pendingLeads} pending · {a.highIntentPending} high-intent
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">{a.connectedCalls}/{a.totalCalls}</td>
-                    <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-700">{a.convertedLeads}</td>
-                    <td className="py-2.5 px-4 text-right font-mono font-medium tabular-nums text-slate-900">
-                      {formatInr(a.revenueInr, true)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-
-      {/* High-Value Active Opportunities & Dealer Summary */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 rounded-lg border border-slate-200 bg-white overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">Priority Active Opportunities</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('leads')}
-              className="text-xs font-medium text-[#C8102E] hover:underline whitespace-nowrap"
-            >
-              Manage Leads
-            </button>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 font-medium border-b border-slate-200">
-                <tr>
-                  <th className="py-2.5 px-4">Company</th>
-                  <th className="py-2.5 px-3">Stage</th>
-                  <th className="py-2.5 px-3">AI Intent</th>
-                  <th className="py-2.5 px-4 text-right">Est. Value</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {activeDeals.map((l) => (
-                  <tr key={l.id} className="hover:bg-slate-50/70">
-                    <td className="py-2.5 px-4">
-                      <div className="font-medium text-slate-900">{l.companyName}</div>
-                      <div className="text-[11px] text-slate-500">
-                        {l.contactName} · {l.city} · {l.source}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 text-slate-700">{l.status}</td>
-                    <td className="py-2.5 px-3">
-                      <span
-                        className={`font-medium ${
-                          l.aiScore === 'High Intent'
-                            ? 'text-emerald-700'
-                            : l.aiScore === 'Medium Intent'
-                            ? 'text-amber-700'
-                            : 'text-slate-500'
-                        }`}
-                      >
-                        {l.aiScore}
-                      </span>
-                    </td>
-                    <td className="py-2.5 px-4 text-right font-mono font-medium text-slate-900 tabular-nums">
-                      {formatInr(l.estimatedValueInr, true)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-          <div className="flex items-center justify-between px-5 py-3.5 border-b border-slate-200">
-            <h2 className="text-sm font-semibold text-slate-900">Dealer Network Snapshot</h2>
-            <button
-              type="button"
-              onClick={() => onNavigate('team')}
-              className="text-xs font-medium text-[#C8102E] hover:underline whitespace-nowrap"
-            >
-              All Dealers
-            </button>
-          </div>
-          <div className="divide-y divide-slate-100">
-            {data.dealers.map((d) => {
-              const pct = d.annualTargetInr > 0 ? Math.round((d.achievedSalesInr / d.annualTargetInr) * 100) : 0;
-              return (
-                <div key={d.id} className="px-5 py-3">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-medium text-slate-900 truncate pr-2">{d.companyName}</span>
-                    <span className="font-mono text-slate-700 tabular-nums shrink-0">{pct}%</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5">
-                    {d.territory} · {formatInr(d.achievedSalesInr, true)} / {formatInr(d.annualTargetInr, true)}
-                  </div>
-                  <div className="mt-2 h-1.5 w-full rounded-full bg-slate-100 overflow-hidden">
-                    <div
-                      className="h-full bg-[#C8102E] rounded-full"
-                      style={{ width: `${Math.min(100, pct)}%` }}
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+  return <div className="dashboard-root space-y-5 min-w-0 w-full max-w-full">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><div className="flex items-center gap-2"><LayoutDashboard className="h-5 w-5 text-[#C8102E]" /><h1 className="text-2xl font-semibold tracking-tight text-slate-950">My Dashboard</h1></div><p className="mt-1 text-sm text-slate-500">Arrange your workspace around the work that matters.</p></div>
+      <div className="flex items-center gap-2">
+        <span className="hidden text-xs text-slate-500 sm:inline">{saveState === 'saving' ? 'Saving layout…' : saveState === 'error' ? 'Could not save layout' : 'Layout saved'}</span>
+        <button onClick={() => setGalleryOpen(v => !v)} className="inline-flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50"><Plus className="h-4 w-4" /> Add widget</button>
+        <button onClick={() => setEditMode(v => !v)} className={'inline-flex h-9 items-center gap-2 rounded-lg px-3 text-xs font-semibold ' + (editMode ? 'bg-slate-900 text-white' : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50')}><Settings2 className="h-4 w-4" /> {editMode ? 'Done editing' : 'Edit layout'}</button>
       </div>
     </div>
-  );
+
+    {galleryOpen && <div className="rounded-xl border border-slate-200 bg-white p-4"><div className="mb-3 flex items-center justify-between"><h2 className="text-sm font-semibold text-slate-900">Widget gallery</h2><button onClick={() => setGalleryOpen(false)} aria-label="Close widget gallery"><X className="h-4 w-4" /></button></div><div className="flex flex-wrap gap-2">{(Object.keys(LABELS) as WidgetId[]).filter(id => !layout.widgets.some(w => w.id === id)).map(id => <button key={id} onClick={() => addWidget(id)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-700 hover:border-slate-400"><Plus className="mr-1 inline h-3.5 w-3.5" />{LABELS[id]}</button>)}</div>{!Object.keys(LABELS).some(id => !layout.widgets.some(w => w.id === id)) && <p className="text-xs text-slate-500">All available widgets are on your dashboard.</p>}</div>}
+
+    {editMode && <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-3 text-xs text-slate-600"><GripVertical className="mr-1 inline h-4 w-4" /> Drag widgets to reorder. Use the size controls to change their width and height. Mobile layout automatically stacks into one column.</div>}
+
+    <div className="custom-dashboard-grid grid grid-cols-12 gap-4" style={{ gridAutoRows: 'minmax(110px, auto)' }}>
+      {layout.widgets.map(widget => <section key={widget.id} draggable={editMode && typeof window !== 'undefined' && window.innerWidth >= 768}
+        onDragStart={() => setDragId(widget.id)} onDragOver={e => { if (editMode) e.preventDefault(); }} onDrop={() => moveWidget(widget.id)}
+        onDragEnd={() => setDragId(null)}
+        className={'custom-dashboard-widget relative min-w-0 overflow-hidden rounded-xl border bg-white p-4 shadow-sm transition-all ' + (editMode ? 'border-dashed border-slate-400 cursor-move' : 'border-slate-200') + (dragId === widget.id ? ' opacity-50' : '')}
+        style={{ gridColumn: 'span ' + widget.w, gridRow: 'span ' + widget.h }}>
+        <div className="mb-4 flex items-center justify-between gap-2"><h2 className="flex min-w-0 items-center gap-2 text-sm font-semibold text-slate-900">{editMode && <GripVertical className="h-4 w-4 shrink-0 text-slate-400" />}{LABELS[widget.id]}</h2>
+          {editMode && <div className="flex shrink-0 items-center gap-1"><button title="Make narrower" onClick={() => updateWidget(widget.id, { w: Math.max(3, widget.w - 2) })} className="rounded border px-2 py-1 text-xs">−</button><button title="Make wider" onClick={() => updateWidget(widget.id, { w: Math.min(12, widget.w + 2) })} className="rounded border px-2 py-1 text-xs">+</button><button title="Reduce height" onClick={() => updateWidget(widget.id, { h: Math.max(1, widget.h - 1) })} className="rounded border px-2 py-1 text-xs">↕−</button><button title="Increase height" onClick={() => updateWidget(widget.id, { h: Math.min(3, widget.h + 1) })} className="rounded border px-2 py-1 text-xs">↕+</button><button title="Remove widget" onClick={() => setLayout(c => ({ ...c, widgets: c.widgets.filter(w => w.id !== widget.id) }))} className="rounded border border-red-200 px-2 py-1 text-xs text-red-600"><Trash2 className="h-3.5 w-3.5" /></button></div>}
+        </div>
+        {renderWidget(widget.id)}
+      </section>)}
+    </div>
+    <div className="text-[11px] text-slate-400"><Activity className="mr-1 inline h-3.5 w-3.5" /> Dashboard data reflects the currently selected CRM role and business division.</div>
+  </div>;
 };
